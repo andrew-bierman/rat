@@ -20,10 +20,22 @@ public struct Binding: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-public struct Turn: Equatable, Identifiable, Sendable {
+public struct Turn: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
     public let role: String
     public let text: String
+}
+
+public struct TranscriptSnapshot: Codable, Equatable, Sendable {
+    public let schema: String
+    public let thread: String
+    public let turns: [Turn]
+
+    public init(thread: String, turns: [Turn]) {
+        self.schema = "rat.transcript.v1"
+        self.thread = thread
+        self.turns = turns
+    }
 }
 
 public enum RatError: LocalizedError {
@@ -61,6 +73,10 @@ public enum Transcript {
 
     private struct Content: Decodable {
         let text: String?
+    }
+
+    public static func snapshot(_ data: Data, thread: String) throws -> TranscriptSnapshot {
+        TranscriptSnapshot(thread: thread, turns: try read(data, thread: thread))
     }
 
     public static func read(_ data: Data, thread: String) throws -> [Turn] {
