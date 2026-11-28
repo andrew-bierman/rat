@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Streamdown } from "streamdown";
@@ -16,6 +16,11 @@ interface Snapshot {
   turns: Turn[];
 }
 
+declare global {
+  interface Window { ratInitialSnapshot?: Promise<Response | undefined> }
+}
+
+const HISTORY_BATCH = 24;
 const token = window.location.hash.slice(1);
 const auth = { Authorization: "Bearer " + token };
 
@@ -33,7 +38,9 @@ const Message = memo(function Message({ role, text }: Turn) {
     <article className={role}>
       <h2>{role === "user" ? "You" : "Codex"}</h2>
       {role === "assistant" ? (
-        <Streamdown mode="static" controls={false} components={{
+        <Streamdown mode="static" controls={{
+          code: { copy: true, download: false }, image: false, table: false, mermaid: false,
+        }} components={{
           a: ({ children }) => <span>{children}</span>,
           img: ({ alt }) => <span>{alt}</span>,
         }}>{text}</Streamdown>
@@ -46,19 +53,28 @@ function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
+  const [visibleCount, setVisibleCount] = useState(HISTORY_BATCH);
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("Loading conversation…");
   const [sendError, setSendError] = useState("");
   const timeline = useRef<HTMLElement>(null);
   const follow = useRef(true);
+  const previousScroll = useRef<{ height: number; top: number }>();
+  const visibleTurns = snapshot?.turns.slice(-visibleCount) ?? [];
+  const olderCount = (snapshot?.turns.length ?? 0) - visibleTurns.length;
 
   useEffect(() => {
     const controller = new AbortController();
     let retry: ReturnType<typeof setTimeout>;
     let last = "";
+    let initial = window.ratInitialSnapshot;
+    delete window.ratInitialSnapshot;
     async function refresh() {
       try {
-        const response = await fetch("/messages", { headers: auth, signal: controller.signal });
+        const bootstrap = initial;
+        initial = undefined;
+        const response = await bootstrap ?? await fetch("/messages", { headers: auth, signal: controller.signal });
+        if (controller.signal.aborted) return;
         if (!response.ok) throw response.status;
         const next = await response.text();
         if (last !== next) {
@@ -86,9 +102,25 @@ function App() {
     };
   }, []);
 
-  useEffect(() => {
-    if (follow.current && timeline.current) timeline.current.scrollTop = timeline.current.scrollHeight;
-  }, [snapshot]);
+  useLayoutEffect(() => {
+    const node = timeline.current;
+    if (!node) return;
+    const previous = previousScroll.current;
+    if (previous) {
+      node.scrollTop = previous.top + node.scrollHeight - previous.height;
+      previousScroll.current = undefined;
+    } else if (follow.current) {
+      node.scrollTop = node.scrollHeight;
+    }
+  }, [snapshot, visibleCount]);
+
+  function showEarlier() {
+    if (timeline.current) {
+      previousScroll.current = { height: timeline.current.scrollHeight, top: timeline.current.scrollTop };
+      follow.current = false;
+    }
+    setVisibleCount(count => count + HISTORY_BATCH);
+  }
 
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -117,7 +149,8 @@ function App() {
       <main ref={timeline} aria-label="Conversation" onScroll={({ currentTarget: node }) => {
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
       }}>
-        {snapshot?.turns.map(turn => <Message key={turn.id} {...turn} />)}
+        {olderCount > 0 && <button className="history" type="button" onClick={showEarlier}>Show earlier messages</button>}
+        {visibleTurns.map(turn => <Message key={turn.id} {...turn} />)}
       </main>
       <footer>
         <div role="status">{sendError || status}</div>

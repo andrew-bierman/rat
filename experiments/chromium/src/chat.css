@@ -31,3 +31,4 @@ textarea { flex: 1; min-width: 0; resize: vertical; background: var(--surface); 
 textarea, button { font: inherit; padding: 8px; border-radius: 6px; }
 button { border: 0; background: var(--accent); color: #152130; }
 button:disabled { opacity: .45; }
+.history { display: block; margin: 0 auto 14px; background: var(--surface); color: var(--accent); border: 1px solid var(--border); }

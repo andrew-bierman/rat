@@ -21,3 +21,9 @@ Requires Bun 1.3.14+, Node.js 22+, Python 3, and a Kitty-capable Rex server. Run
 The transcript is read and sent on the host with the bound Codex pane. The launcher uses the existing per-pane loopback capability, and Chromium is limited to the exact local origin. Assistant links and images are displayed as text.
 
 Rat borrows AI Elements’ composition of a message response around Streamdown. This frontend keeps the small message and composer wrappers local, so it does not pull in Next.js, AI SDK, or the shadcn registry runtime. [AI Elements message component](https://elements.ai-sdk.dev/components/message)
+
+## Startup and history
+
+The shell is prebuilt. A small bootstrap script starts the authorized transcript request while React loads. Rat initially renders the latest 24 completed messages. **Show earlier messages** expands the same snapshot in groups of 24 and preserves the reader’s scroll position. Finished assistant messages use Streamdown’s code-copy control.
+
+In an isolated NZXT Rex probe with 180 synthetic messages and five interleaved runs per version, the median time from the Pixel WebView launch call to the latest Markdown appearing in the DOM fell from 389 ms to 300 ms. The Kitty renderer presented frames in every run. This synthetic measurement combines the shell, prefetch, and smaller initial render. It excludes Electron process startup and does not measure foreground display timing. The listener still returns the complete snapshot, so response size is unchanged. The initial HTML contains no transcript.

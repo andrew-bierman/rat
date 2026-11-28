@@ -3,7 +3,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "build": "bun build src/chat.tsx --target=browser --define 'process.env.NODE_ENV=\"production\"' --minify --outdir=dist && cp src/index.html dist/",
+    "build": "bun build src/chat.tsx --target=browser --define 'process.env.NODE_ENV=\"production\"' --minify --outdir=dist && cp src/index.html src/boot.js dist/",
     "check": "tsc --noEmit"
   },
   "dependencies": {

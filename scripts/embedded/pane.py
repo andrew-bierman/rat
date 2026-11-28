@@ -21,6 +21,7 @@ def run(rat, pane_program, session, pane):
         page = (directory / "index.html").read_bytes()
         assets = {
             "/chat.js": ((directory / "chat.js").read_bytes(), "text/javascript; charset=utf-8"),
+            "/boot.js": ((directory / "boot.js").read_bytes(), "text/javascript; charset=utf-8"),
             "/chat.css": ((directory / "chat.css").read_bytes(), "text/css; charset=utf-8"),
         }
     else:

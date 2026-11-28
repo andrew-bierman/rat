@@ -5,9 +5,20 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Rat</title>
   <link rel="stylesheet" href="/chat.css">
+  <script defer src="/boot.js"></script>
 </head>
 <body>
-  <div id="root"></div>
+  <div id="root">
+    <header><h1>Rat</h1><span>Codex in Rex</span></header>
+    <main aria-label="Conversation"></main>
+    <footer>
+      <div role="status">Loading conversation…</div>
+      <form>
+        <textarea aria-label="Message Codex" placeholder="Message Codex" rows="2" disabled></textarea>
+        <button disabled>Send</button>
+      </form>
+    </footer>
+  </div>
   <script type="module" src="/chat.js"></script>
 </body>
 </html>
