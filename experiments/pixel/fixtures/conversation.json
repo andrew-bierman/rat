@@ -1,0 +1,10 @@
+{
+  "schema": "rat.transcript.v1",
+  "thread": "pixel-fixture",
+  "turns": [
+    {"id": 1, "role": "user", "text": "What makes this a Rat pane?"},
+    {"id": 2, "role": "assistant", "text": "This transcript uses the same versioned format as Rat for macOS. The pane renders it with Pixel’s native React components."},
+    {"id": 3, "role": "user", "text": "Is this attached to a running agent?"},
+    {"id": 4, "role": "assistant", "text": "This preview displays a synthetic conversation. It does not read or send to another pane."}
+  ]
+}

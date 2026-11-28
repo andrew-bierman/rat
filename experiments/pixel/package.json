@@ -1,0 +1,19 @@
+{
+  "name": "rat-pixel-probe",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/main.tsx --target=node --packages external --outfile dist/main.js",
+    "start": "node dist/main.js",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@zenbu-labs/pixel": "0.3.4",
+    "react": "18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.1",
+    "@types/react": "18.3.31",
+    "typescript": "5.9.3"
+  }
+}
