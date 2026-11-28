@@ -11,6 +11,8 @@ scripts/build-app.sh
 open dist/Rat.app
 ```
 
+Rat finds Rex on the Mac where it runs using `PATH` and standard local install directories. Set `RAT_REX` to the absolute CLI path when launching Rat from a custom setup.
+
 Add the following hook entries to your existing Codex hooks. Replace the sample path with the absolute path printed by the build script plus `/Contents/MacOS/Rat`. Quote paths containing spaces.
 
 ```json

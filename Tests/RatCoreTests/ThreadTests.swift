@@ -46,6 +46,19 @@ final class ThreadTests: XCTestCase {
         XCTAssertFalse(stale.calls.contains("enter"))
     }
 
+    func testRexExecutableIsResolvedOnTheMachineRunningRat() throws {
+        let home = try fixtureHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let localBin = home.appendingPathComponent(".local/bin")
+        try FileManager.default.createDirectory(at: localBin, withIntermediateDirectories: true)
+        let rex = localBin.appendingPathComponent("rex")
+        try Data().write(to: rex)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: rex.path)
+
+        XCTAssertEqual(Rex.resolveExecutable(environment: ["PATH": "relative:/missing"], home: home), rex)
+        XCTAssertEqual(Rex.resolveExecutable(environment: ["RAT_REX": "/custom/rex"], home: home).path, "/custom/rex")
+    }
+
     func testHookChecksProcessAncestryBeforeBinding() throws {
         let home = try fixtureHome()
         defer { try? FileManager.default.removeItem(at: home) }
