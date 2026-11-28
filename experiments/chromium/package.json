@@ -1,0 +1,21 @@
+{
+  "name": "rat-chromium-pane",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "bun build src/chat.tsx --target=browser --minify --outdir=dist && cp src/index.html dist/",
+    "check": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@zenbu-labs/pixel": "0.3.4",
+    "react": "18.3.1",
+    "react-dom": "18.3.1",
+    "streamdown": "2.8.1"
+  },
+  "trustedDependencies": ["@zenbu-labs/pixel"],
+  "devDependencies": {
+    "@types/react": "18.3.31",
+    "@types/react-dom": "18.3.7",
+    "typescript": "5.9.3"
+  }
+}

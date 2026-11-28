@@ -1,4 +1,4 @@
-"""Local WebKit transport for one Rat conversation. RatCore owns all thread operations."""
+"""Local pane transport for one Rat conversation. RatCore owns all thread operations."""
 
 import contextlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +15,18 @@ import time
 
 def run(rat, pane_program, session, pane):
     token = secrets.token_urlsafe(24)
-    page = Path(__file__).with_name("pane.html").read_bytes()
+    selected_assets = os.getenv("RAT_PANE_ASSETS")
+    if selected_assets:
+        directory = Path(selected_assets)
+        page = (directory / "index.html").read_bytes()
+        assets = {
+            "/chat.js": ((directory / "chat.js").read_bytes(), "text/javascript; charset=utf-8"),
+            "/chat.css": ((directory / "chat.css").read_bytes(), "text/css; charset=utf-8"),
+        }
+    else:
+        page = Path(__file__).with_name("pane.html").read_bytes()
+        assets = {}
+    scripts = "'self'" if assets else "'unsafe-inline'"
     lock = threading.Lock()
     parent = os.getppid()
     bridge = subprocess.Popen(
@@ -44,8 +55,8 @@ def run(rat, pane_program, session, pane):
             self.send_header("Cache-Control", "no-store")
             self.send_header("Referrer-Policy", "no-referrer")
             self.send_header("X-Content-Type-Options", "nosniff")
-            self.send_header("Content-Security-Policy", "default-src 'none'; script-src 'unsafe-inline'; "
-                             "style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+            self.send_header("Content-Security-Policy", f"default-src 'none'; script-src {scripts}; "
+                             "style-src 'self' 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'")
             self.end_headers()
             self.wfile.write(body)
 
@@ -75,6 +86,9 @@ def run(rat, pane_program, session, pane):
                 return self.reply(403)
             if self.path == "/":
                 return self.reply(200, page, "text/html; charset=utf-8")
+            if self.path in assets:
+                body, mime = assets[self.path]
+                return self.reply(200, body, mime)
             if not self.authorized():
                 return self.reply(403)
             if self.path != "/messages":
