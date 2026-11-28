@@ -27,3 +27,11 @@ Rat borrows AI Elements’ composition of a message response around Streamdown. 
 The shell is prebuilt. A small bootstrap script starts the authorized transcript request while React loads. Rat initially renders the latest 24 completed messages. **Show earlier messages** expands the same snapshot in groups of 24 and preserves the reader’s scroll position. Finished assistant messages use Streamdown’s code-copy control.
 
 In an isolated NZXT Rex probe with 180 synthetic messages and five interleaved runs per version, the median time from the Pixel WebView launch call to the latest Markdown appearing in the DOM fell from 389 ms to 300 ms. The Kitty renderer presented frames in every run. This synthetic measurement combines the shell, prefetch, and smaller initial render. It excludes Electron process startup and does not measure foreground display timing. The listener still returns the complete snapshot, so response size is unchanged. The initial HTML contains no transcript.
+
+### Expanded histories
+
+The initial window still contains 24 messages. React schedules each earlier batch as a transition so the browser can present a frame while it renders the next set of Markdown cards. Previously loaded cards stay mounted for text selection and find-in-page.
+
+In a 480-message synthetic fixture with multiple code fences and tables per assistant reply, three interleaved headless Rex runs per version measured a median first animation-frame delay of 79 ms before and 18 ms with the transition. The median for a completed 24-row batch was 83 ms before and 85 ms after. This is expansion responsiveness, and the run-to-run scrolling measurements do not establish a steady-state speedup.
+
+We evaluated the CSS deferral used by shadcn’s Message Scroller. In the 720-message fixture it deferred most offscreen layout, but it introduced a large scroll jump when earlier messages were inserted and did not improve measured expansion or scrolling. The transition keeps the existing DOM and adds no virtualization dependency. [Message Scroller performance](https://ui.shadcn.com/docs/components/base/message-scroller#performance) · [TanStack Virtual](https://tanstack.com/virtual/latest/docs/api/virtualizer)

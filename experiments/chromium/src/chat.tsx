@@ -1,4 +1,4 @@
-import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState, useTransition } from "react";
 import type { FormEvent } from "react";
 import { createRoot } from "react-dom/client";
 import { Streamdown } from "streamdown";
@@ -54,12 +54,13 @@ function App() {
   const [draft, setDraft] = useState("");
   const [loading, setLoading] = useState(true);
   const [visibleCount, setVisibleCount] = useState(HISTORY_BATCH);
+  const [loadingHistory, startHistory] = useTransition();
   const [sending, setSending] = useState(false);
   const [status, setStatus] = useState("Loading conversation…");
   const [sendError, setSendError] = useState("");
   const timeline = useRef<HTMLElement>(null);
   const follow = useRef(true);
-  const previousScroll = useRef<{ height: number; top: number }>();
+  const historyAnchor = useRef<{ row: HTMLElement; top: number; offset: number; visibleCount: number }>();
   const visibleTurns = snapshot?.turns.slice(-visibleCount) ?? [];
   const olderCount = (snapshot?.turns.length ?? 0) - visibleTurns.length;
 
@@ -105,21 +106,29 @@ function App() {
   useLayoutEffect(() => {
     const node = timeline.current;
     if (!node) return;
-    const previous = previousScroll.current;
-    if (previous) {
-      node.scrollTop = previous.top + node.scrollHeight - previous.height;
-      previousScroll.current = undefined;
+    const anchor = historyAnchor.current;
+    if (anchor && anchor.visibleCount !== visibleCount) {
+      historyAnchor.current = undefined;
+      if (anchor.row.isConnected) {
+        const readerMovement = node.scrollTop - anchor.offset;
+        node.scrollTop += anchor.row.getBoundingClientRect().top - anchor.top + readerMovement;
+      }
     } else if (follow.current) {
       node.scrollTop = node.scrollHeight;
     }
   }, [snapshot, visibleCount]);
 
   function showEarlier() {
-    if (timeline.current) {
-      previousScroll.current = { height: timeline.current.scrollHeight, top: timeline.current.scrollTop };
-      follow.current = false;
+    if (loadingHistory) return;
+    const node = timeline.current;
+    const first = node?.querySelector("article");
+    if (node && first) {
+      historyAnchor.current = {
+        row: first, top: first.getBoundingClientRect().top, offset: node.scrollTop, visibleCount,
+      };
     }
-    setVisibleCount(count => count + HISTORY_BATCH);
+    follow.current = false;
+    startHistory(() => setVisibleCount(count => count + HISTORY_BATCH));
   }
 
   async function send(event: FormEvent<HTMLFormElement>) {
@@ -149,7 +158,11 @@ function App() {
       <main ref={timeline} aria-label="Conversation" onScroll={({ currentTarget: node }) => {
         follow.current = node.scrollHeight - node.scrollTop - node.clientHeight < 48;
       }}>
-        {olderCount > 0 && <button className="history" type="button" onClick={showEarlier}>Show earlier messages</button>}
+        {olderCount > 0 && (
+          <button className="history" type="button" onClick={showEarlier} disabled={loadingHistory}>
+            {loadingHistory ? "Loading earlier messages…" : "Show earlier messages"}
+          </button>
+        )}
         {visibleTurns.map(turn => <Message key={turn.id} {...turn} />)}
       </main>
       <footer>
