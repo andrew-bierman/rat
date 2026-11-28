@@ -22,4 +22,3 @@ function openRatView(value) {
 }
 
 module.exports = { openRatView };
-if (require.main === module) openRatView(process.env.RAT_CHROMIUM_URL);

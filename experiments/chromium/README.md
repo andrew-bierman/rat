@@ -12,7 +12,7 @@ mkdir -p "$TMPDIR"
 bun install --frozen-lockfile
 bun run check
 bun run build
-rex run -s "$CODEX_REX_SESSION" --focus=false -- \
+rex run -s "$CODEX_REX_SESSION" -b "$CODEX_REX_BLOCK" --split=right --focus=false -- \
   "$PWD/run.sh" "$RAT_APP/Contents/MacOS/Rat" "$CODEX_REX_SESSION" "$CODEX_REX_BLOCK"
 ```
 
