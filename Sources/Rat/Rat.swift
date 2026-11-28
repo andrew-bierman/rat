@@ -38,12 +38,8 @@ enum Rat {
     }
 
     static func configuration() -> Rex {
-        let settings = Bundle.main.url(forResource: "rex-path", withExtension: "txt")
-        let bundled = settings.flatMap { try? String(contentsOf: $0, encoding: .utf8) }
-        let configured = ProcessInfo.processInfo.environment["RAT_REX"]
-            ?? bundled?.trimmingCharacters(in: .whitespacesAndNewlines)
-            ?? "/usr/local/bin/rex"
-        return Rex(executable: URL(fileURLWithPath: configured))
+        Rex(executable: Rex.resolveExecutable(environment: ProcessInfo.processInfo.environment,
+                                              home: FileManager.default.homeDirectoryForCurrentUser))
     }
 
     private static func isAncestor(_ pid: Int) -> Bool {

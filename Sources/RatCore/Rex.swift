@@ -12,6 +12,21 @@ public struct Rex: Sendable {
         }
     }
 
+    public static func resolveExecutable(environment: [String: String], home: URL) -> URL {
+        if let override = environment["RAT_REX"] { return URL(fileURLWithPath: override) }
+        let pathDirectories = (environment["PATH"] ?? "").split(separator: ":")
+            .filter { $0.hasPrefix("/") }
+            .map { URL(fileURLWithPath: String($0), isDirectory: true) }
+        let standardDirectories = [
+            home.appendingPathComponent(".local/bin", isDirectory: true),
+            URL(fileURLWithPath: "/opt/homebrew/bin", isDirectory: true),
+            URL(fileURLWithPath: "/usr/local/bin", isDirectory: true),
+        ]
+        return (pathDirectories + standardDirectories).map { $0.appendingPathComponent("rex") }
+            .first { FileManager.default.isExecutableFile(atPath: $0.path) }
+            ?? URL(fileURLWithPath: "/usr/local/bin/rex")
+    }
+
     public func hostID() throws -> String {
         struct Server: Decodable { let host_id: String }
         return try JSONDecoder().decode(Server.self, from: command(["whoami", "--json"], nil)).host_id
