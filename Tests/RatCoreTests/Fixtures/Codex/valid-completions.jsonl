@@ -1,0 +1,3 @@
+{"type":"session_meta","payload":{"id":"thread"}}
+{"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"u","type":"UserMessage","content":[{"text":"Hello"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"a","type":"AgentMessage","content":[{"text":"Hi"}]}}}

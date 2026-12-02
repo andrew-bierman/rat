@@ -7,17 +7,42 @@ final class ThreadTests: XCTestCase {
                                   thread: "thread", transcript: "/thread.jsonl", pid: 123)
 
     func testTranscriptReadsMatchingHistoryAndIgnoresIncompleteWrite() throws {
-        let data = Data(("""
-        {"type":"session_meta","payload":{"id":"thread"}}
-        {"type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Hidden"}]}}
-        {"type":"event_msg","payload":{"type":"user_message","message":"Duplicate"}}
-        {"type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Injected context"}]}}
-        {"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"u","type":"UserMessage","content":[{"text":"Hello"}]}}}
-        {"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"a","type":"AgentMessage","content":[{"text":"Hi"}]}}}
-        {"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"a","type":"AgentMessage","content":[{"text":"Duplicate"}]}}}
-        """ + "\n{\"type\":").utf8)
-        XCTAssertEqual(try Transcript.read(data, thread: "thread").map(\.text), ["Hello", "Hi"])
-        XCTAssertThrowsError(try Transcript.read(data, thread: "another"))
+        let manifestURL = try XCTUnwrap(Bundle.module.url(forResource: "cases", withExtension: "json",
+                                                          subdirectory: "Codex"))
+        let cases = try JSONDecoder().decode([TranscriptCase].self, from: Data(contentsOf: manifestURL))
+        XCTAssertEqual(cases.count, 13)
+
+        for fixture in cases {
+            let fixtureURL = manifestURL.deletingLastPathComponent().appendingPathComponent(fixture.fixture)
+            let data = try Data(contentsOf: fixtureURL)
+
+            if fixture.name == "truncated-tail" {
+                let partialRecord = #"{"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","#
+                    + #""item":{"id":"partial","type":"AgentMessage","content":[{"text":"Omit truncated completion"#
+                let suffix = Data(("\n" + partialRecord).utf8)
+                XCTAssertEqual(data.suffix(suffix.count), suffix, fixture.name)
+                XCTAssertNotEqual(data.last, 0x0A, fixture.name)
+            }
+
+            switch (fixture.turns, fixture.error) {
+            case let (expectedTurns?, nil):
+                XCTAssertEqual(
+                    try Transcript.read(data, thread: fixture.thread).map {
+                        TranscriptCase.ExpectedTurn(role: $0.role, text: $0.text)
+                    },
+                    expectedTurns,
+                    fixture.name
+                )
+            case (nil, .threadMismatch?):
+                XCTAssertThrowsError(try Transcript.read(data, thread: fixture.thread), fixture.name) { error in
+                    guard case .threadMismatch? = error as? RatError else {
+                        return XCTFail("\(fixture.name) expected RatError.threadMismatch, got \(error)")
+                    }
+                }
+            default:
+                XCTFail("\(fixture.name) must specify exactly one expected result")
+            }
+        }
     }
 
     func testRegistryRejectsPriorThreadInSamePaneAndProcess() throws {
@@ -68,6 +93,23 @@ final class ThreadTests: XCTestCase {
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
         return path
     }
+}
+
+private struct TranscriptCase: Decodable {
+    struct ExpectedTurn: Decodable, Equatable {
+        let role: String
+        let text: String
+    }
+
+    enum ExpectedError: String, Decodable {
+        case threadMismatch
+    }
+
+    let name: String
+    let fixture: String
+    let thread: String
+    let turns: [ExpectedTurn]?
+    let error: ExpectedError?
 }
 
 private final class Recorder: @unchecked Sendable {

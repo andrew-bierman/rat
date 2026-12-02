@@ -1,0 +1,17 @@
+[package]
+name = "rat-transcript-compat"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.96"
+publish = false
+
+[features]
+default = []
+agent-transcript-core = ["dep:agent-transcript-core"]
+txcript = ["dep:txcript"]
+
+[dependencies]
+agent-transcript-core = { version = "=0.4.0", optional = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+txcript = { version = "=0.14.4", optional = true, default-features = false }

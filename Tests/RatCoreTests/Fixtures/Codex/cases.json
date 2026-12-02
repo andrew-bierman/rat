@@ -1,0 +1,183 @@
+[
+  {
+    "name": "valid-completions",
+    "fixture": "valid-completions.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "different-session",
+    "fixture": "different-session.jsonl",
+    "thread": "thread",
+    "error": "threadMismatch"
+  },
+  {
+    "name": "missing-session",
+    "fixture": "missing-session.jsonl",
+    "thread": "thread",
+    "error": "threadMismatch"
+  },
+  {
+    "name": "foreign-item",
+    "fixture": "foreign-item.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "injected-developer-text",
+    "fixture": "injected-developer-text.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "injected-user-text",
+    "fixture": "injected-user-text.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "raw-user-event",
+    "fixture": "raw-user-event.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "started-item",
+    "fixture": "started-item.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "truncated-tail",
+    "fixture": "truncated-tail.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "duplicate-item",
+    "fixture": "duplicate-item.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      },
+      {
+        "role": "assistant",
+        "text": "Still here"
+      }
+    ]
+  },
+  {
+    "name": "completed-non-message-item",
+    "fixture": "completed-non-message-item.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "unknown-item-type",
+    "fixture": "unknown-item-type.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  },
+  {
+    "name": "unknown-event-type",
+    "fixture": "unknown-event-type.jsonl",
+    "thread": "thread",
+    "turns": [
+      {
+        "role": "user",
+        "text": "Hello"
+      },
+      {
+        "role": "assistant",
+        "text": "Hi"
+      }
+    ]
+  }
+]

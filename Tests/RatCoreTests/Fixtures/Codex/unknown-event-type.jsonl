@@ -1,0 +1,4 @@
+{"type":"session_meta","payload":{"id":"thread"}}
+{"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"u","type":"UserMessage","content":[{"text":"Hello"}]}}}
+{"type":"future_event","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"future-event","type":"AgentMessage","content":[{"text":"Omit unknown event"}]}}}
+{"type":"event_msg","payload":{"type":"item_completed","thread_id":"thread","item":{"id":"a","type":"AgentMessage","content":[{"text":"Hi"}]}}}

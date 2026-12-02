@@ -8,6 +8,6 @@ let package = Package(
     targets: [
         .target(name: "RatCore"),
         .executableTarget(name: "Rat", dependencies: ["RatCore"]),
-        .testTarget(name: "RatCoreTests", dependencies: ["RatCore"]),
+        .testTarget(name: "RatCoreTests", dependencies: ["RatCore"], resources: [.copy("Fixtures/Codex")]),
     ]
 )
