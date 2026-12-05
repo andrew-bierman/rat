@@ -11,6 +11,7 @@ The versions and reopen hints are from the December 5 upstream registry probe. T
 | Harness and upstream probed version | Route and evidence | Reopen hint | Initialize | New | Exact reopen | Stream | Approve | Reject | Cancel | Typed attachments |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Codex 2.13.0 (adapter) | Adapter, `codex-acp` from `@agentclientprotocol/codex-acp`. Wraps Codex App Server. [Adapter docs](https://github.com/agentclientprotocol/codex-acp) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
+| Codex ACP 2.13.0 with synthetic App Server | Actual registry adapter and Rat owner in disposable Rex. The App Server process is a fixture. | Exact resume, one thread start | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
 | Claude Code 0.115.0 (adapter) | Adapter, `claude-agent-acp` from `@agentclientprotocol/claude-agent-acp`. Uses the Claude Agent SDK. Upstream registry ID is `claude-acp`. [Adapter docs](https://github.com/agentclientprotocol/claude-agent-acp) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
 | OpenCode 2.4.5 | Native, `opencode acp`. Vendor docs show image and embedded context support. Local inference is documented. [ACP reference](https://opencode.ai/docs/cli/acp/) · [Provider docs](https://opencode.ai/docs/providers/#ollama) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
 | OpenCode 2.3.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
@@ -63,6 +64,28 @@ The opt-in macOS runner takes explicit paths to trusted, already-installed binar
 The owner observed two ordered text chunks before completing the first turn. The restarted owner retained the exact Rex binding and ACP ID, and the first turn’s token appeared in the subsequent provider request. Rejection produced an ACP `cancelled` turn and withheld the read marker. Explicit approval delivered the marker. Stop cancelled a streaming turn and separately cleared a pending permission, and the same session accepted the next prompt. When the probe allowed outbound loopback only to the fake provider port, OpenCode initialized but `session/new` returned `-32603` with `Internal error: OpenCode server is unavailable`. The successful run also allowed OpenCode’s private loopback connection while keeping external egress blocked.
 
 The runner exercises the owner socket without driving the product UI. It sends text prompts through the owner, so image, audio, embedded context, and resource links remain untested through Rat. No genuine inference, provider credentials, or original Rex sessions were used. The other documented ACP executables or adapters were absent from PATH, and the installed bare Codex and Claude CLIs were not used as substitutes.
+
+## Installed Codex ACP adapter receipt
+
+On macOS arm64, the upstream `@agentclientprotocol/codex-acp@2.13.0` npm adapter (entry SHA-256 `a1c465ed2667750c1edf30dd459889bb975f7e011a48ea5f64463687ffe4a23b`) passed owner-level ACP session creation, ordered text streaming, exact reopen after restart, approval and rejection, and cancellation with a subsequent prompt. The fixture checks that the adapter sends one `thread/start` and one `thread/resume` for the saved thread, translates the ACP approval choices to App Server `accept` and `decline`, and sends `turn/interrupt`. It emits synthetic tool output and never executes the command. Image, audio, embedded context, resource links, and Rat’s product UI remain untested. [Adapter runtime options](https://github.com/agentclientprotocol/codex-acp#runtime-options) · [Official App Server protocol](https://developers.openai.com/codex/app-server)
+
+Stage the exact adapter in a fresh npm prefix with lifecycle scripts disabled, then pass the package’s resolved executable and an offline-built Rat owner to the runner. Package retrieval uses the public npm registry. The runtime starts a separate Rex server, blocks all adapter and fixture network access and Mach service lookups, and validates that its filesystem policy denies a read outside the run root. The official adapter runs the fixture using its documented `CODEX_PATH` setting.
+
+```sh
+stage=$(mktemp -d /private/tmp/rat-codex-package.XXXXXX)
+mkdir "$stage/home"
+touch "$stage/user.npmrc" "$stage/global.npmrc"
+env -i PATH="$PATH" HOME="$stage/home" npm_config_cache="$stage/cache" \
+  npm --prefix "$stage" install --ignore-scripts --no-audit --no-fund \
+  --userconfig="$stage/user.npmrc" --globalconfig="$stage/global.npmrc" \
+  --registry=https://registry.npmjs.org --save-exact \
+  @agentclientprotocol/codex-acp@2.13.0 @openai/codex@0.172.0
+
+scripts/qualify-acp --codex-adapter-fixture "$(command -v node)" \
+  "$stage/node_modules/.bin/codex-acp" rust/rat-core/target/debug/rat-rex-owner "$(command -v rex)"
+```
+
+The separate real App Server probe used the official Codex CLI 0.172.0 (SHA-256 `f30a99714dc984876864239ef60563949b1e21421a7c9180422f51fd39186bc6`) with a fresh Codex home and a custom credential-free loopback Responses provider. With macOS preferences services isolated, the real pair negotiated ACP v1. `session/new` returned `-32603`, with detail `failed to reload config: Failed to synchronize managed preferences`. No request reached the synthetic Responses endpoint. A further real App Server run requires a disposable host that can satisfy platform configuration loading without exposing host-managed or personal preferences, such as a fresh Linux guest. Hosted inference still needs separate authorization and credentials. [Custom provider configuration](https://developers.openai.com/codex/config-reference) · [Upstream macOS config loader](https://github.com/openai/codex/blob/main/codex-rs/config/src/loader/macos.rs)
 
 ## Remaining launch evidence
 
