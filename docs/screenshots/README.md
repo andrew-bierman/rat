@@ -43,3 +43,16 @@ A debug capture driver exercised Rat’s native conversation view against one ow
 The read-only page after a confirmed prompt sent from another terminal block in the same Rex session. The command-like characters in the transcript are literal fixture text.
 
 ![Completed turn in the KittyBrowser transcript](kittybrowser-completed-turn.png)
+
+
+## Interactive HTML viewport in Rex
+
+KittyBrowser captured these full browser viewports from the authenticated HTML presenter in a disposable Rex pane. The images show the viewport rather than the surrounding Rex window.
+
+![Live streaming with a tool approval and Stop](html-permission.png)
+
+![The result of rejecting a tool request](html-denied.png)
+
+![The transcript after confirmed cancellation](html-stopped.png)
+
+![The same history after reopening the HTML view](html-resumed.png)
