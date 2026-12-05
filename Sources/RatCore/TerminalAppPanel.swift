@@ -69,7 +69,7 @@ public struct TerminalAppPanelConfiguration: Decodable {
 }
 
 public enum TerminalAppPanelError: LocalizedError {
-    case configuration, changedConfiguration, usage, hostExecutable, accessibility, screenCapture, wrongPane, appRunning, appBundle, execFailed
+    case configuration, changedConfiguration, usage, hostExecutable, accessibility, screenCapture, wrongPane, unverifiedHostWindow, appBundle
 
     public var errorDescription: String? {
         switch self {
@@ -80,9 +80,9 @@ public enum TerminalAppPanelError: LocalizedError {
         case .accessibility: return "Accessibility preflight failed for the launcher in this Rex pane."
         case .screenCapture: return "Screen Recording preflight failed for the launcher in this Rex pane."
         case .wrongPane: return "Run the terminal-app launcher inside a pane on the configured local Rex server."
-        case .appRunning: return "Quit the existing Rat app before opening a terminal-app panel."
+        case .unverifiedHostWindow:
+            return "Rex did not provide an authoritative native host-window binding. The terminal-app host was not started."
         case .appBundle: return "Run the terminal-app launcher from the Rat.app bundle."
-        case .execFailed: return "Could not start the configured terminal-app executable."
         }
     }
 }
@@ -140,7 +140,7 @@ public struct TerminalAppPanelRequest: Codable, Equatable, Sendable {
         let launch = Launch(request: self, configurationDigest: configurationDigest)
         let encoded = try JSONEncoder().encode(launch).base64EncodedString()
         // A single flag avoids terminal-app interpreting absolute arguments as document URLs.
-        return ["open", "--window", title, "--keep-running", appPath, "--", "--rat-terminal-app=" + encoded]
+        return ["open", "--new-instance", "--window", title, appPath, "--", "--rat-terminal-app=" + encoded]
     }
 }
 #endif

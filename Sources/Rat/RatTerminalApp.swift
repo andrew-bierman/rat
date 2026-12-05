@@ -12,9 +12,10 @@ enum RatTerminalApp {
         guard let command = arguments.first else { return false }
         do {
             switch command {
-            case "terminal-app-launch", "terminal-app-doctor":
-                let request = try TerminalAppPanelRequest(arguments: command == "terminal-app-launch"
-                    ? Array(arguments.dropFirst()) : Array(arguments.dropFirst()) + ["new"])
+            case "terminal-app-launch", "terminal-app-doctor", "terminal-app-plan":
+                let doctor = command == "terminal-app-doctor"
+                guard !doctor || arguments.count == 2 else { throw TerminalAppPanelError.usage }
+                let request = try TerminalAppPanelRequest(arguments: Array(arguments.dropFirst()) + (doctor ? ["new"] : []))
                 let (config, digest) = try TerminalAppPanelConfiguration.load(request.configuration)
                 _ = try config.ownerClient()
                 let environment = ProcessInfo.processInfo.environment
@@ -22,26 +23,16 @@ enum RatTerminalApp {
                       let block = environment["REX_BLOCK"] else { throw TerminalAppPanelError.wrongPane }
                 try config.verifyPane(block)
                 try config.checkHost(accessibility: AXIsProcessTrusted(), screenCapture: CGPreflightScreenCaptureAccess())
-                if command == "terminal-app-doctor" {
-                    print("Rat terminal-app launcher preflight passed in this Rex pane.")
+                if doctor {
+                    print("Rat terminal-app launcher preflight passed. Native host binding remains unavailable.")
                     return true
                 }
+                guard command == "terminal-app-plan" else { throw TerminalAppPanelError.unverifiedHostWindow }
                 if request.mode == .new { _ = try config.ownerLaunch() }
-                guard Bundle.main.bundleURL.pathExtension == "app", let id = Bundle.main.bundleIdentifier else {
-                    throw TerminalAppPanelError.appBundle
-                }
-                let pid = ProcessInfo.processInfo.processIdentifier
-                guard NSRunningApplication.runningApplications(withBundleIdentifier: id).allSatisfy({
-                    $0.processIdentifier == pid
-                }) else { throw TerminalAppPanelError.appRunning }
-                let rexDirectory = URL(fileURLWithPath: config.rex).deletingLastPathComponent().path
-                guard setenv("REX_SERVER", config.endpoint, 1) == 0,
-                      setenv("PATH", rexDirectory + ":/usr/bin:/bin:/usr/sbin:/sbin", 1) == 0 else {
-                    throw TerminalAppPanelError.execFailed
-                }
-                try executeHost(config.terminalApp, arguments: request.hostArguments(
-                    appPath: Bundle.main.bundleURL.path, configurationDigest: digest
-                ))
+                guard Bundle.main.bundleURL.pathExtension == "app" else { throw TerminalAppPanelError.appBundle }
+                let receipt = try request.hostArguments(appPath: Bundle.main.bundleURL.path, configurationDigest: digest)
+                let data = try JSONEncoder().encode(receipt)
+                print(String(decoding: data, as: UTF8.self))
             case _ where command.hasPrefix("--rat-terminal-app="):
                 guard arguments.count == 1, let data = Data(base64Encoded: String(command.dropFirst("--rat-terminal-app=".count))) else {
                     throw TerminalAppPanelError.usage
@@ -56,15 +47,6 @@ enum RatTerminalApp {
             FileHandle.standardError.write(Data("Rat: \(error.localizedDescription)\n".utf8))
             exit(1)
         }
-    }
-
-    private static func executeHost(_ path: String, arguments: [String]) throws {
-        var argv = ([path] + arguments).map { strdup($0) }
-        defer { argv.forEach { free($0) } }
-        guard argv.allSatisfy({ $0 != nil }) else { throw TerminalAppPanelError.execFailed }
-        argv.append(nil)
-        _ = argv.withUnsafeMutableBufferPointer { execv(path, $0.baseAddress!) }
-        throw TerminalAppPanelError.execFailed
     }
 
     // SwiftUI initializes a fresh App value when main() starts.
@@ -93,6 +75,7 @@ private struct TerminalAppPanelScene: App {
 private struct TerminalAppPanelContent: View {
     let launch: TerminalAppPanelRequest.Launch
     @State private var drafts = ConversationDraftStore<OwnerIdentity>()
+    @State private var attachmentDrafts = OwnerAttachmentDrafts()
     @State private var client: OwnerClient?
     @State private var identity: OwnerIdentity?
     @State private var failure: String?
@@ -101,7 +84,7 @@ private struct TerminalAppPanelContent: View {
     var body: some View {
         Group {
             if let client, let identity {
-                OwnerConversationView(client: client, identity: identity, drafts: drafts)
+                OwnerConversationView(client: client, identity: identity, drafts: drafts, attachmentDrafts: attachmentDrafts)
             } else if let failure {
                 ContentUnavailableView("Couldn’t open ACP conversation", systemImage: "exclamationmark.triangle",
                                        description: Text(failure))

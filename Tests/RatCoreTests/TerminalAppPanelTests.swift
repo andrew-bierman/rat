@@ -27,7 +27,7 @@ final class TerminalAppPanelTests: XCTestCase {
         let request = try TerminalAppPanelRequest(arguments: ["/private/tmp/Rat Host/config.json", "new"])
         let digest = Data([77])
         let args = try request.hostArguments(appPath: "/private/tmp/Rat Host/Rat.app", configurationDigest: digest)
-        XCTAssertEqual(Array(args.dropLast()), ["open", "--window", request.title, "--keep-running",
+        XCTAssertEqual(Array(args.dropLast()), ["open", "--new-instance", "--window", request.title,
                                                "/private/tmp/Rat Host/Rat.app", "--"])
         let value = try XCTUnwrap(args.last)
         XCTAssertTrue(value.hasPrefix("--rat-terminal-app="))
@@ -37,6 +37,15 @@ final class TerminalAppPanelTests: XCTestCase {
         XCTAssertEqual(launch.configurationDigest, digest)
         XCTAssertThrowsError(try TerminalAppPanelRequest(arguments: ["relative.json", "new"]))
         XCTAssertThrowsError(try TerminalAppPanelRequest(arguments: ["/private/tmp/config.json", "new", "surplus"]))
+    }
+
+    func testTwoReopenPlansHaveDistinctTitlesAndRetainIndependentOwners() throws {
+        let path = "/private/tmp/rat-panel.json"
+        let one = try TerminalAppPanelRequest(arguments: [path, "reopen", "one", "session:1", "block:1", "first"])
+        let two = try TerminalAppPanelRequest(arguments: [path, "reopen", "two", "session:2", "block:2", "second"])
+        XCTAssertNotEqual(one.title, two.title)
+        XCTAssertEqual(one.mode, .reopen(owner: "one", session: "session:1", block: "block:1", acp: "first"))
+        XCTAssertEqual(two.mode, .reopen(owner: "two", session: "session:2", block: "block:2", acp: "second"))
     }
 
     func testLaunchRejectsAnEditedConfigurationBeforeAttaching() throws {

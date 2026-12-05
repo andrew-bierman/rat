@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the real Rex Lua/split/launcher path with a terminal-app argv recorder.
+# Checks fail-closed launcher behavior and two native launch plans on a private Rex server.
 # Usage: scripts/test-terminal-app-panel.sh /absolute/path/to/built/Rat
 set -euo pipefail
 umask 077
@@ -27,10 +27,8 @@ endpoint="unix://$root/rex.sock"
 cp "$repo/rex/rat_terminal_app.lua" "$root/rat_terminal_app.lua"
 cat > "$root/fixture host" <<HOST
 #!/bin/bash
-[[ "\$REX_SERVER" == "$endpoint" ]]
-printf '%s\\0' "\$@" > "$root/host-argv"
-printf 'fixture host reached\\n'
-exec /bin/sleep 30
+touch "$root/host-was-started"
+exit 99
 HOST
 chmod 700 "$root/fixture host"
 "$python_bin" - "$root" "$endpoint" "$rex_bin" "$rat" <<'PY'
@@ -85,9 +83,9 @@ sid=$(jq -er '.session_id' <<< "$created")
 anchor=$(jq -er '.initial_windows[0].block_ids[0]' <<< "$created")
 
 assert_pane() {
-  local block=$1 expected=$2 output
+  local session=$1 block=$2 expected=$3 output
   for ((attempt=0; attempt<60; attempt++)); do
-    output=$(rx capture -s "$sid" -b "$block" --trim --unwrap)
+    output=$(rx capture -s "$session" -b "$block" --trim --unwrap)
     if [[ $output == *"$expected"* ]]; then return; fi
     sleep .1
   done
@@ -95,49 +93,71 @@ assert_pane() {
   return 1
 }
 doctor=$(rx split -s "$sid" -b "$anchor" --keep-open --json -- "$rat" terminal-app-doctor "$root/bad config.json")
-assert_pane "$(jq -er '.block_ids[0]' <<< "$doctor")" 'Configure the absolute path'
-[[ ! -e $root/host-argv ]]
+assert_pane "$sid" "$(jq -er '.block_ids[0]' <<< "$doctor")" 'Configure the absolute path'
+[[ ! -e $root/host-was-started ]]
 echo "PASS: doctor rejected the missing host before execution"
 wrong_server=$(rx split -s "$sid" -b "$anchor" --keep-open --json -- "$rat" terminal-app-doctor "$root/wrong server.json")
-assert_pane "$(jq -er '.block_ids[0]' <<< "$wrong_server")" 'configured local Rex server'
-[[ ! -e $root/host-argv ]]
+assert_pane "$sid" "$(jq -er '.block_ids[0]' <<< "$wrong_server")" 'configured local Rex server'
+[[ ! -e $root/host-was-started ]]
 echo "PASS: doctor rejected a pane outside the configured socket"
 
-verify_action() {
-  local mode=$1 result pane
-  shift
-  result=$(rx do -s "$sid" -b "$anchor" "rat_terminal_app_$mode" "$@" --json)
-  pane=$(jq -er '.block_ids[0]' <<< "$result")
-  assert_pane "$pane" 'fixture host reached'
-  "$python_bin" - "$root/host-argv" "$mode" "$bundle" "$root/panel config.json" <<'PY'
+expect_blocked() {
+  local session=$1 anchor_block=$2 mode=$3 result
+  shift 3
+  result=$(rx do -s "$session" -b "$anchor_block" "rat_terminal_app_$mode" "$@" --json)
+  assert_pane "$session" "$(jq -er '.block_ids[0]' <<< "$result")" 'authoritative native host-window binding'
+}
+
+extra_tab=$(rx window new -s "$sid" OtherLogicallyPossibleTab --shell=none --json -- /bin/sleep 120)
+other_anchor=$(jq -er '.block_ids[0]' <<< "$extra_tab")
+expect_blocked "$sid" "$anchor" new
+expect_blocked "$sid" "$other_anchor" reopen owner=exact-owner session=session:exact block=block:exact 'acp=acp id & literal'
+[[ ! -e $root/host-was-started ]]
+echo "PASS: New and Reopen refused when the socket exposed multiple Rex tabs but no native host-window binding"
+
+other=$(rx new Rat-second-fixture --shell=none --json -- /bin/sleep 120)
+other_session=$(jq -er '.session_id' <<< "$other")
+other_block=$(jq -er '.initial_windows[0].block_ids[0]' <<< "$other")
+first_plan=$(rx split -s "$sid" -b "$anchor" --keep-open --json -- "$rat" terminal-app-plan "$root/panel config.json" \
+  reopen exact-owner session:exact block:exact 'acp id & literal')
+second_plan=$(rx split -s "$other_session" -b "$other_block" --keep-open --json -- "$rat" terminal-app-plan "$root/panel config.json" \
+  reopen other-owner session:other block:other 'other acp id')
+first_plan_block=$(jq -er '.block_ids[0]' <<< "$first_plan")
+second_plan_block=$(jq -er '.block_ids[0]' <<< "$second_plan")
+assert_pane "$sid" "$first_plan_block" '--rat-terminal-app='
+assert_pane "$other_session" "$second_plan_block" '--rat-terminal-app='
+rx capture -s "$sid" -b "$first_plan_block" --trim --unwrap > "$root/first-plan"
+rx capture -s "$other_session" -b "$second_plan_block" --trim --unwrap > "$root/second-plan"
+"$python_bin" - "$root" "$bundle" <<'PYTEST'
 import base64
 import hashlib
 import json
 import pathlib
 import sys
 
-receipt, mode, app, config = sys.argv[1:]
-open_cmd, window, title, keep, bundle, separator, argument = (
-    pathlib.Path(receipt).read_text().rstrip("\0").split("\0")
-)
-assert (open_cmd, window, keep, bundle, separator) == ("open", "--window", "--keep-running", app, "--")
-flag, encoded = argument.split("=", 1)
-launch = json.loads(base64.b64decode(encoded))
-assert base64.b64decode(launch["configurationDigest"]) == hashlib.sha256(pathlib.Path(config).read_bytes()).digest()
-request = launch["request"]
-assert flag == "--rat-terminal-app" and title == "Rat Panel " + request["token"].upper()
-assert request["configuration"] == config
-if mode == "new":
-    assert request["mode"] == {"new": {}}
-else:
-    assert request["mode"] == {"reopen": {
-        "owner": "exact-owner", "session": "session:exact", "block": "block:exact", "acp": "acp id & literal"
-    }}
-PY
-  rm -- "$root/host-argv"
-  echo "PASS: Rex $mode action delivered its exact request and title to the host fixture"
-}
-verify_action new
-verify_action reopen owner=exact-owner session=session:exact block=block:exact 'acp=acp id & literal'
+root = pathlib.Path(sys.argv[1])
+app = sys.argv[2]
+config = root / "panel config.json"
+tokens = set()
+for name, expected in (
+    ("first-plan", ("exact-owner", "session:exact", "block:exact", "acp id & literal")),
+    ("second-plan", ("other-owner", "session:other", "block:other", "other acp id")),
+):
+    open_cmd, new, window, title, bundle, separator, argument = json.loads((root / name).read_text())
+    assert (open_cmd, new, window, bundle, separator) == ("open", "--new-instance", "--window", app, "--")
+    flag, encoded = argument.split("=", 1)
+    launch = json.loads(base64.b64decode(encoded))
+    assert base64.b64decode(launch["configurationDigest"]) == hashlib.sha256(config.read_bytes()).digest()
+    request = launch["request"]
+    assert flag == "--rat-terminal-app" and title == "Rat Panel " + request["token"].upper()
+    assert request["configuration"] == str(config)
+    assert request["mode"] == {"reopen": dict(zip(("owner", "session", "block", "acp"), expected))}
+    tokens.add(request["token"])
+assert len(tokens) == 2
+PYTEST
+[[ ! -e $root/host-was-started ]]
+echo "PASS: two isolated Rex sessions produced different Rat window titles and exact owner IDs"
+
+rx session inspect "$sid" --json | jq '{rex_tabs:(.windows|length), first_tab_fields:(.windows[0]|keys)}'
 rx client ls --json | jq -e '[.clients[]|select(.info.kind=="app")]|length==0' >/dev/null
-echo "GUI receipt: private Rex socket was verified and had zero app clients; no native window or pixels exercised"
+echo "GUI receipt: private Rex socket was verified and had zero app clients; no native binding or pixels exercised"
