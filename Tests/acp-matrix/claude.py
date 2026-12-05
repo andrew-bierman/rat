@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 # Isolated Python excludes the script directory. This path contains checked-in test helpers.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from opencode import owner_call, request, rex_server, until
+from attachments import check, observe
 
 
 class Messages(BaseHTTPRequestHandler):
@@ -30,6 +31,7 @@ class Messages(BaseHTTPRequestHandler):
         if self.path.split("?")[0] != "/v1/messages":
             self.send_error(400, "Unexpected fixture request")
             return
+        observe(self.server, body["messages"])
         users = [item for item in body["messages"] if item["role"] == "user"]
         latest = json.dumps(users[-1])
         recovered = "matrix-42" in json.dumps(users[:-1])
@@ -229,6 +231,7 @@ def exercise(root, session, block, provider):
         else:
             assert not target.exists()
     print("PASS explicit approval and rejection of a disposable write", flush=True)
+    check(root, provider.workspace, provider, owner_call, request)
 
 
 if __name__ == "__main__":
@@ -240,6 +243,7 @@ if __name__ == "__main__":
         root.mkdir()
         with ThreadingHTTPServer(("127.0.0.1", 0), Messages) as provider:
             provider.requests = []
+            provider.attachments_seen = set()
             service = Thread(target=provider.serve_forever, daemon=True)
             service.start()
             try:
