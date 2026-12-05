@@ -79,11 +79,12 @@ public struct Rex: Sendable {
         }
     }
 
-    public static func run(_ executable: URL, arguments: [String], input: Data? = nil) throws -> Data {
+    public static func run(_ executable: URL, arguments: [String], input: Data? = nil,
+                           environment inheritedEnvironment: [String: String] = ProcessInfo.processInfo.environment) throws -> Data {
         let process = Process()
         process.executableURL = executable
         process.arguments = arguments
-        var environment = ProcessInfo.processInfo.environment
+        var environment = inheritedEnvironment
         environment.removeValue(forKey: "REX_SERVER")
         environment.removeValue(forKey: "REX_HOST")
         environment.removeValue(forKey: "REX_SESSION")

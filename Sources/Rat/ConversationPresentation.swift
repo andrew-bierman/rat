@@ -41,7 +41,7 @@ struct ConversationSplit<ID: Hashable, Detail: View>: View {
             .overlay {
                 if rows.isEmpty {
                     ContentUnavailableView("No Rex Conversations", systemImage: "terminal",
-                                           description: Text("Start Codex in Rex with the Rat hook enabled."))
+                                           description: Text("Start a new conversation or open a supported conversation in Rex."))
                 }
             }
             .safeAreaInset(edge: .bottom) {
@@ -63,6 +63,7 @@ struct ConversationContent: View {
     @SwiftUI.Binding var draft: String
     var status: String?
     var sending = false
+    var assistantName = "Agent"
     var send: (() -> Void)?
 
     var body: some View {
@@ -88,7 +89,7 @@ struct ConversationContent: View {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }
                 HStack(alignment: .bottom, spacing: 8) {
-                    TextField("Message Codex", text: $draft, axis: .vertical)
+                    TextField("Message", text: $draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(1...6)
                         .disabled(send == nil)
@@ -112,7 +113,7 @@ struct ConversationContent: View {
             .font(.body)
             .lineSpacing(4)
             .textSelection(.enabled)
-            .accessibilityLabel(isUser ? Text("You: \(turn.text)") : Text("Codex: \(turn.text)"))
+            .accessibilityLabel(isUser ? Text("You: \(turn.text)") : Text("\(assistantName): \(turn.text)"))
 
         if isUser {
             HStack(spacing: 0) {

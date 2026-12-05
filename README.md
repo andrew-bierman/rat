@@ -19,7 +19,8 @@ Use `./scripts/setup.sh --open` to also open the verified local bundle. Setup ch
 | Path | Status |
 | --- | --- |
 | ACP session owner in Rex | Verified in disposable Rex with an ACP fixture covering independent clients, competing owner rejection, and exact session resume. The Rust owner runs separately from the standalone app. See the [Rex owner fixture](rust/rat-core/README.md). |
-| Live SwiftUI and HTML views on ACP, and native Rex panels | Experimental. The local build does not provide a live ACP GUI. See the [host acceptance gates](docs/AGENT-ADAPTERS.md#release-gates) and the [Mac sample window](docs/NATIVE-PREVIEW.md). |
+| Native SwiftUI ACP chat | Start or resume a local Rex-owned conversation with completed turns and a native composer. See the [native ACP preview](docs/NATIVE-ACP.md). |
+| HTML ACP view and native Rex panels | Experimental. See the [host acceptance gates](docs/AGENT-ADAPTERS.md#release-gates) and the [Mac sample window](docs/NATIVE-PREVIEW.md). |
 | Legacy Codex bridge | Optional. The standalone app can open, read, and reply to an existing Codex conversation in a local Rex pane. |
 
 ## Optional legacy Codex bridge

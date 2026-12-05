@@ -4,10 +4,10 @@ import Observation
 /// In-memory composer state keyed by the same full binding used to validate a send.
 @MainActor
 @Observable
-public final class ConversationDrafts {
+public final class ConversationDraftStore<Identity: Hashable & Sendable> {
     public struct Submission: Sendable {
         public let text: String
-        fileprivate let binding: Binding
+        fileprivate let binding: Identity
         fileprivate let revision: UUID
         fileprivate let id: UUID
     }
@@ -17,25 +17,25 @@ public final class ConversationDrafts {
         let revision = UUID()
     }
 
-    private var drafts: [Binding: Draft] = [:]
-    private var inFlight: [Binding: UUID] = [:]
+    private var drafts: [Identity: Draft] = [:]
+    private var inFlight: [Identity: UUID] = [:]
 
     public init() {}
 
-    public func text(for binding: Binding) -> String {
+    public func text(for binding: Identity) -> String {
         drafts[binding]?.text ?? ""
     }
 
-    public func update(_ text: String, for binding: Binding) {
+    public func update(_ text: String, for binding: Identity) {
         guard text != self.text(for: binding) else { return }
         drafts[binding] = text.isEmpty ? nil : Draft(text: text)
     }
 
-    public func isSending(for binding: Binding) -> Bool {
+    public func isSending(for binding: Identity) -> Bool {
         inFlight[binding] != nil
     }
 
-    public func beginSend(for binding: Binding) -> Submission? {
+    public func beginSend(for binding: Identity) -> Submission? {
         guard !isSending(for: binding), let draft = drafts[binding],
               !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
         let submission = Submission(text: draft.text, binding: binding, revision: draft.revision, id: UUID())
@@ -52,3 +52,5 @@ public final class ConversationDrafts {
         }
     }
 }
+
+public typealias ConversationDrafts = ConversationDraftStore<Binding>
