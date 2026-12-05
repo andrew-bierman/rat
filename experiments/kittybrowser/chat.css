@@ -1,0 +1,23 @@
+:root {
+  color-scheme: dark;
+  font: 16px system-ui, sans-serif;
+  color: #ede9e1;
+  background: #171b22;
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; }
+header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 14px clamp(14px, 4vw, 28px);
+  border-bottom: 1px solid #343c48;
+}
+h1 { margin: 0; font-size: 19px; }
+header span, h2, .empty { color: #a7b1c0; font-size: 13px; }
+main { max-width: 74ch; margin: auto; padding: 18px clamp(14px, 4vw, 28px); }
+article { margin-bottom: 14px; padding: 10px 14px; overflow-wrap: anywhere; }
+article.prompt { width: fit-content; max-width: 88%; margin-left: auto; border-radius: 14px; background: #263146; }
+h2 { margin: 0 0 4px; }
+article p { margin: 0; line-height: 1.5; white-space: pre-wrap; }
