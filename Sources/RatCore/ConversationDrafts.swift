@@ -8,7 +8,7 @@ public final class ConversationDraftStore<Identity: Hashable & Sendable> {
     public struct Submission: Sendable {
         public let text: String
         fileprivate let binding: Identity
-        fileprivate let revision: UUID
+        fileprivate let revision: UUID?
         fileprivate let id: UUID
     }
 
@@ -35,10 +35,12 @@ public final class ConversationDraftStore<Identity: Hashable & Sendable> {
         inFlight[binding] != nil
     }
 
-    public func beginSend(for binding: Identity) -> Submission? {
-        guard !isSending(for: binding), let draft = drafts[binding],
-              !draft.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
-        let submission = Submission(text: draft.text, binding: binding, revision: draft.revision, id: UUID())
+    public func beginSend(for binding: Identity, allowsEmpty: Bool = false) -> Submission? {
+        let draft = drafts[binding]
+        let text = draft?.text ?? ""
+        guard !isSending(for: binding),
+              allowsEmpty || !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        let submission = Submission(text: text, binding: binding, revision: draft?.revision, id: UUID())
         inFlight[binding] = submission.id
         return submission
     }

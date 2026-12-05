@@ -7,13 +7,14 @@ import SwiftUI
 @MainActor
 enum RatOwnerCapture {
     static func run(_ arguments: [String]) {
-        guard arguments.count == 5,
+        let mode = arguments.count == 6 ? arguments[5] : "live"
+        guard [5, 6].contains(arguments.count), ["live", "replay", "composer"].contains(mode),
               let endpoint = ProcessInfo.processInfo.environment["RAT_OWNER_REX_ENDPOINT"],
               let root = ProcessInfo.processInfo.environment["RAT_OWNER_ROOT"],
               root.hasPrefix("/private/tmp/"), endpoint.hasPrefix("unix:///private/tmp/"),
               let client = Rat.ownerConfiguration(), CGPreflightScreenCaptureAccess() else {
             FileHandle.standardError.write(Data("""
-            Usage: Rat render-owner-fixture <owner-directory> <session-id> <block-id> <acp-id> <output-png>
+            Usage: Rat render-owner-fixture <owner-directory> <session-id> <block-id> <acp-id> <output-png> [live|replay|composer]
             Requires an explicit disposable Rex endpoint and owner root and existing screen capture consent.
 
             """.utf8))
@@ -30,27 +31,47 @@ enum RatOwnerCapture {
                 }) else {
                     throw OwnerError.mismatch
                 }
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 452),
+                let attachments = OwnerAttachmentDrafts()
+                if mode == "composer" {
+                    let fixture = URL(fileURLWithPath: root, isDirectory: true)
+                    attachments[identity] = try [
+                        ("workspace-report.pdf", "Shares path", OwnerAttachmentFile.Mode.reference),
+                        ("fixture-notes.md", "Shares text and path", .context),
+                        ("fixture-image.png", "Shares image bytes", .image),
+                    ].map { name, summary, mode in
+                        OwnerPickedAttachment(name: name, summary: summary,
+                            value: try OwnerAttachmentFile.load(fixture.appendingPathComponent(name), mode: mode))
+                    }
+                }
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 760),
                                       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
                 window.title = "Rat · Rex ACP Fixture"
                 window.appearance = NSAppearance(named: .aqua)
                 window.tabbingMode = .disallowed
                 window.contentView = NSHostingView(rootView:
                     NavigationStack {
-                        OwnerConversationView(client: client, identity: identity, drafts: .init())
+                        OwnerConversationView(client: client, identity: identity, drafts: .init(), attachmentDrafts: attachments)
                     }
                 )
                 window.center()
                 window.makeKeyAndOrderFront(nil)
                 app.activate()
                 FileHandle.standardOutput.write(Data("Fixture window opened\n".utf8))
-                let turn = try await waitForPermission(client: client, identity: identity)
-                try await Task.sleep(for: .seconds(1))
-                guard window.windowNumber > 0, window.isVisible,
-                      let current = try await client.events(identity, turnID: turn.id, cursor: turn.cursor),
-                      current.id == turn.id, current.active, !current.permissions.isEmpty else {
-                    throw OwnerError.expiredTurn
+                if mode != "live" {
+                    let history = try await client.replay(identity, cursor: 0)
+                    guard history.turns.contains(where: { $0.content?.contains(where: {
+                        $0.content?.type == "image"
+                    }) == true }) else { throw OwnerError.invalidReply }
+                    try await Task.sleep(for: .seconds(2))
+                } else {
+                    let turn = try await waitForPermission(client: client, identity: identity)
+                    try await Task.sleep(for: .seconds(1))
+                    guard let current = try await client.events(identity, turnID: turn.id, cursor: turn.cursor),
+                          current.id == turn.id, current.active, !current.permissions.isEmpty else {
+                        throw OwnerError.expiredTurn
+                    }
                 }
+                guard window.windowNumber > 0, window.isVisible else { throw OwnerError.unavailable }
 
                 let capture = Process()
                 capture.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")

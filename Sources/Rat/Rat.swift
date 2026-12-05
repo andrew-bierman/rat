@@ -107,13 +107,15 @@ enum Rat {
 private struct MacApp: App {
     @State private var drafts = ConversationDrafts()
     @State private var ownerDrafts = ConversationDraftStore<OwnerIdentity>()
+    @State private var ownerAttachmentDrafts = OwnerAttachmentDrafts()
     private let owner = Rat.ownerConfiguration()
     private let launch = Rat.ownerLaunch()
 
     var body: some Scene {
         Window("Rex Conversations", id: "conversations") {
             ConversationPicker(registry: Rat.registry(), rex: Rat.configuration(), drafts: drafts,
-                               owner: owner, launch: launch, ownerDrafts: ownerDrafts)
+                               owner: owner, launch: launch, ownerDrafts: ownerDrafts,
+                               ownerAttachmentDrafts: ownerAttachmentDrafts)
                 .frame(minWidth: 680, minHeight: 420)
         }
         .defaultSize(width: 1032, height: 660)
@@ -148,6 +150,7 @@ private struct ConversationPicker: View {
     let owner: OwnerClient?
     let launch: OwnerLaunch?
     let ownerDrafts: ConversationDraftStore<OwnerIdentity>
+    let ownerAttachmentDrafts: OwnerAttachmentDrafts
     @Environment(\.openWindow) private var openWindow
     @State private var bindings: [RatCore.Binding] = []
     @State private var owners: [OwnerIdentity] = []
@@ -178,7 +181,8 @@ private struct ConversationPicker: View {
                     .id(binding)
             case .owner(let identity):
                 if let owner {
-                    OwnerConversationView(client: owner, identity: identity, drafts: ownerDrafts)
+                    OwnerConversationView(client: owner, identity: identity, drafts: ownerDrafts,
+                                          attachmentDrafts: ownerAttachmentDrafts)
                         .id(identity)
                 }
             case nil:

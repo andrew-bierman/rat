@@ -23,3 +23,10 @@ fn rex_owner_launch_focus_attach_and_exact_resume() {
 fn rex_owner_exact_load_preserves_one_journal_for_both_observers() {
     exercise("lifecycle-load");
 }
+
+#[test]
+fn rex_owner_negotiates_each_rich_prompt_capability_and_replays_exactly() {
+    for mode in ["rich-none", "rich-image", "rich-context", "rich-both"] {
+        exercise(mode);
+    }
+}
