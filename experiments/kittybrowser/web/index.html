@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rat · Rex chat</title>
+<link rel="stylesheet" href="/style.css">
+<script src="/app.js" defer></script>
+<header><h1>Rat</h1><span id="session">Connecting to Rex…</span></header>
+<main id="transcript" aria-label="Conversation" aria-live="polite"></main>
+<footer>
+  <section id="permissions" aria-label="Tool permissions" hidden></section>
+  <p id="status" role="status"></p>
+  <form id="composer">
+    <label for="prompt">Message</label>
+    <div class="composer-row">
+      <input id="prompt" type="text" maxlength="10000" autocomplete="off" placeholder="Message the agent" autofocus>
+      <button id="send" type="submit" disabled>Send</button>
+      <button id="stop" type="button" hidden>Stop</button>
+    </div>
+  </form>
+</footer>
+</html>

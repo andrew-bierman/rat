@@ -1,0 +1,24 @@
+:root { color-scheme: dark; font: 15px system-ui,sans-serif; color: #e6edf5; background: #131923; }
+* { box-sizing: border-box; }
+body { margin: 0; height: 100dvh; display: grid; grid-template-rows: auto minmax(0,1fr) auto; }
+header { display: flex; gap: 12px; align-items: baseline; padding: 10px 18px; border-bottom: 1px solid #303d50; }
+h1 { margin: 0; font-size: 18px; }
+header span,.tool,#status { font-size: 12px; color: #adbad0; }
+main { overflow: auto; padding: 14px 18px; }
+article { max-width: 66ch; padding: 8px 12px; margin-bottom: 10px; overflow-wrap: anywhere; }
+article.prompt { width: fit-content; margin-left: auto; background: #263754; border-radius: 12px; }
+article.live { border-left: 2px solid #75b6fa; }
+h2 { font-size: 12px; margin: 0 0 4px; }
+article p { white-space: pre-wrap; line-height: 1.4; margin: 0; }
+article .tool { margin: 6px 0 0; }
+footer { padding: 8px 18px 12px; border-top: 1px solid #303d50; max-height: 55vh; overflow: auto; }
+#status { margin: 0 0 6px; }
+.permission { background: #1e2b3b; padding: 8px 10px; border-radius: 8px; margin-bottom: 6px; overflow-wrap: anywhere; }
+.permission p { margin: 0 0 5px; }
+.permission button { margin-right: 6px; }
+.composer-row { display: flex; gap: 8px; margin-top: 4px; }
+input,button { font: inherit; border-radius: 7px; padding: 6px 10px; border: 1px solid #526784; }
+input { background: #1a2332; color: inherit; flex: 1; min-width: 0; }
+button { background: #a9d2fd; border-color: #a9d2fd; color: #142033; }
+button:disabled { opacity: .5; }
+:focus-visible { outline: 2px solid #f4d890; outline-offset: 2px; }
