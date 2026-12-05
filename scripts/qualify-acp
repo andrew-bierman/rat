@@ -1,12 +1,17 @@
 #!/bin/sh
 set -eu
-if [ "$#" -ne 1 ]; then
-    echo "Usage: scripts/qualify-acp --synthetic" >&2
-    exit 2
-fi
-if [ "$1" != --synthetic ]; then
-    echo "Only --synthetic is supported. No provider launch is available." >&2
-    exit 2
-fi
 root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
-exec python3 -I -B "$root/Tests/acp-matrix/check.py"
+case "${1-}:$#" in
+    --synthetic:1)
+        exec python3 -I -B "$root/Tests/acp-matrix/check.py"
+        ;;
+    --opencode-fixture:4)
+        shift
+        exec python3 -I -B "$root/Tests/acp-matrix/opencode.py" "$@"
+        ;;
+    *)
+        echo "Usage: scripts/qualify-acp --synthetic" >&2
+        echo "       scripts/qualify-acp --opencode-fixture OPENCODE RAT_REX_OWNER REX" >&2
+        exit 2
+        ;;
+esac
