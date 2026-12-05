@@ -8,7 +8,7 @@ Rat’s next normal entry point is **New Rat Chat**. The launcher should own one
 cargo test --manifest-path rust/rat-core/Cargo.toml --locked --offline
 ```
 
-The library and fake adapter have no dependencies or binaries. The test exercises two independent view cursors over one journal, an exclusive file lock before backend restore, exact Rex origin matching, and reopening the original ACP ID with no second create. It also covers unavailable restore and a failed turn. A pending prompt is persisted before submission so an uncertain outcome blocks implicit retry. The proof stores completed text turns in a versioned local file with a minimal NUL-delimited format. The journal is for a private local directory under a single owning service. The proof does not supply a launch coordinator, an ACP wire transport, authentication, streaming, or a renderer.
+The default library and in-process fake adapter require no external crates or agent binaries. The test exercises two independent view cursors over one journal, an exclusive file lock before backend restore, exact Rex origin matching, and reopening the original ACP ID with no second create. It also covers unavailable restore and a failed turn. A pending prompt is persisted before submission so an uncertain outcome blocks implicit retry. The proof stores completed text turns in a versioned local file with a minimal NUL-delimited format. The journal is for a private local directory under a single owning service. The proof does not supply a launch coordinator, authentication, a live frontend stream, or a renderer.
 
 ## ACP choice
 
@@ -19,7 +19,16 @@ The library and fake adapter have no dependencies or binaries. The test exercise
 | [Roy](https://github.com/strelov1/roy) | Its single actor, journal, and multiple observers are a reference for ownership and replay. Its daemon, WebSocket and MCP surfaces are outside this proof. A repository license was not established in this review. |
 | [Agent of Empires](https://github.com/agent-of-empires/agent-of-empires) | MIT. Its Rust lifecycle registry and separate ACP/terminal views are useful precedents. Its tmux-backed lifecycle does not supply Rex registration. |
 
-No upstream code is vendored. The next wire fixture should negotiate stable v1, verify capabilities, and assert an explicit `session/new` on creation only. On reopen, use the saved session ID with supported `session/resume` or `session/load`. Missing capabilities and backend rejection must surface visibly. Reconcile historical updates streamed by load with the existing journal before admitting live turns. Keep provider selection, working directory, process cleanup after partial launch, request identity, and per-client permissions in that next integration. [ACP v1 session setup](https://agentclientprotocol.com/protocol/v1/session-setup)
+### Stable ACP v1 over stdio
+
+```sh
+cargo fetch --manifest-path rust/rat-core/Cargo.toml --locked
+cargo test --manifest-path rust/rat-core/Cargo.toml --locked --offline --features acp-wire
+```
+
+The optional adapter pins the official SDK to 5.6.1 with its process feature. The test uses a local Python fixture, which records each wire request and splits each reply into two text updates. Two replay cursors see the same durable turns. A competing owner fails before launching a child. Reopen sends only `session/resume` with the saved ID. Agents that only support `session/load` receive the same visible unsupported-resume error as agents with neither capability. Supporting load requires reconciling its historical updates with Rat's journal. No upstream code is vendored.
+
+A production launcher still needs to supply and persist the chosen provider and working directory, register the Rex origin before exposing attach, clean up after partial launch, and carry per-client permissions and request identity. Closing a presentation must detach it from the live owner without stopping the worker. [ACP v1 session setup](https://agentclientprotocol.com/protocol/v1/session-setup)
 
 ## Hosts and acceptance
 
