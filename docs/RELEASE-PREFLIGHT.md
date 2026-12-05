@@ -45,13 +45,24 @@ The archive command prints a new directory beside `Rat.app`. It contains the ad-
 
 ## Verify the candidate
 
-- Run `./scripts/test-setup.sh` for the setup control flow, `swift test -Xswiftc -warnings-as-errors` for Swift, and `./scripts/smoke-packaged-hook.sh` for the packaged hook. The latter two build local artifacts. The packaged hook smoke uses the Swift-only bundle. Run it before packaging the ACP bundle you intend to inspect.
-- Verify the standalone Codex bridge in a disposable real Rex pane using the [optional legacy bridge steps](../README.md#optional-legacy-codex-bridge). Record transcript, send, and reopen behavior.
-- Qualify the separate ACP path with the [disposable Rex owner fixture](../rust/rat-core/README.md). Track the SwiftUI, HTML, and native panel acceptance gates independently. Record which paths passed on the candidate. [Agent adapter and release gates](AGENT-ADAPTERS.md#release-gates)
+Run the packaged hook check before the ACP build. The hook smoke rebuilds the Swift-only bundle.
+
+```sh
+./scripts/test-setup.sh
+./scripts/smoke-packaged-hook.sh
+./scripts/setup.sh --with-acp
+RAT_TEST_OWNER="$PWD/dist/Rat.app/Contents/MacOS/rat-rex-owner" \
+RAT_TEST_PYTHON="$(command -v python3)" \
+swift test -Xswiftc -warnings-as-errors
+```
+
+Check that the native lifecycle test ran. Swift CI without an owner cannot exercise the full native Rex fixture. To verify the packaged artifact, repeat that fixture with `RAT_TEST_OWNER` pointing to the executable extracted from the final ZIP. Run `shasum -a 256 -c <archive>.sha256` from the archive directory and verify both signatures after extraction.
+
+Record the exact revision, host OS, toolchain, architecture, ZIP size and hash, plus which suites ran. Track the [Rust owner](../rust/rat-core/README.md), [standalone Mac](NATIVE-ACP.md), [KittyBrowser](../experiments/kittybrowser/README.md), [experimental native panels](AGENT-ADAPTERS.md#release-gates), and [legacy bridge](LEGACY-CODEX.md) independently.
 
 ## Inspect a future distribution candidate
 
 The checkout packaging script uses ad-hoc signing. The repository’s [release gates](AGENT-ADAPTERS.md#release-gates) call for Developer ID signing with hardened runtime, notarization, stapling, and a checksummed archive for each announced architecture. For an already prepared distribution bundle, inspect the signature with `codesign -dv --verbose=4`, validate the existing ticket with `xcrun stapler validate`, and assess the bundle with `spctl --assess --type execute --verbose=4` on a clean Mac. Compare `shasum -a 256` of each archive against its announced checksum and match the architectures and version to the tested commit. Record any missing evidence before declaring a distribution candidate ready.
 
 
-For an authorized production build, use a fresh checkout of the selected revision and build each announced architecture. Sign the nested `rat-rex-owner` first, then `Rat.app`, with Rat’s approved Developer ID Application identity, hardened runtime, and a secure timestamp. Verify both signatures before making the notarization ZIP. Submit that ZIP using the approved `notarytool` profile. After Apple accepts it, staple and validate the app, create a fresh distribution ZIP from the stapled bundle, and generate the checksum for that final ZIP. Extract it and repeat the signature, staple, and clean-Mac Gatekeeper checks before handing it off. Keep public source and licensing decisions separate from this build. [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+For an authorized production build, use a fresh checkout of the selected revision and build each announced architecture. Sign the nested `rat-rex-owner` first, then `Rat.app`, with Rat’s approved Developer ID Application identity, hardened runtime, and a secure timestamp. Verify both signatures before making the notarization ZIP. Submit that ZIP using the approved `notarytool` profile. After Apple accepts it, staple and validate the app, create a fresh distribution ZIP from the stapled bundle, and generate the checksum for that final ZIP. Extract it and repeat the signature, staple, and clean-Mac Gatekeeper checks before handing it off. Review the [third-party dependency inventory](THIRD-PARTY.md) and retain the applicable upstream texts and notices with each production archive. Public source visibility and Rat’s own license require separate decisions. [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
