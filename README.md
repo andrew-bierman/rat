@@ -14,6 +14,16 @@ From the root of your local clone, run:
 
 Use `./scripts/setup.sh --open` to also open the verified local bundle. Setup checks for macOS 14 or later, Apple developer tools with Swift 5.9 or later, and a local Rex CLI. It packages and verifies an ad-hoc signed `dist/Rat.app` and keeps build output in `.build/` and `dist/`. Use `./scripts/check-setup.sh` for prerequisite checks alone. Codex and its hooks are only needed for the optional legacy bridge.
 
+## Build and launch with ACP
+
+From the Rat checkout, run `./scripts/setup.sh --with-acp` to bundle the Rex owner. This uses an existing Cargo and Rust 1.89 or later to build against the committed lockfile. Cargo may populate its normal dependency cache. The app, owner, and build products stay in the checkout. Setup starts no agent.
+
+```sh
+./scripts/launch-acp.sh -- /absolute/path/to/trusted-acp-agent --stdio
+```
+
+Use your agent’s actual ACP arguments in place of `--stdio`. The launcher opens the checked local app and passes each argument separately. Click **New Conversation** to have Rex start the owner and your selected agent. Use the checkout’s absolute launcher path from another project directory to start the conversation there. Keep credentials out of the command arguments. See [native ACP behavior and limits](docs/NATIVE-ACP.md).
+
 ## Session support
 
 | Path | Status |

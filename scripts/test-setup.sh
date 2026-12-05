@@ -6,7 +6,7 @@ fixture="$(mktemp -d "${TMPDIR:-/tmp}/rat-setup-test.XXXXXX")"
 trap 'rm -rf "$fixture"' EXIT
 checkout="$fixture/checkout with spaces"
 mkdir -p "$checkout/scripts" "$fixture/bin"
-cp scripts/{setup,check-setup,build-app}.sh "$checkout/scripts/"
+cp scripts/{setup,check-setup,build-app,launch-acp}.sh "$checkout/scripts/"
 export RAT_SETUP_TRACE="$fixture/trace"
 unset RAT_REX REX_BLOCK
 
@@ -24,6 +24,16 @@ case ${0##*/} in
       exit 42
     fi
     ;;
+  cargo)
+    if [[ $1 == --version ]]; then
+      printf 'cargo 1.89.0\n'
+    else
+      [[ " $* " == *' --locked '* && " $* " == *' --bin rat-rex-owner '* ]] || exit 44
+      printf 'cargo-build\n' >> "$RAT_SETUP_TRACE"
+      exit 41
+    fi
+    ;;
+  rustc) printf 'rustc %s\n' "${FAKE_RUST:-1.89.0}" ;;
   codex) printf 'codex-cli %s\n' "${FAKE_CODEX:-0.166.0}" ;;
   rex) [[ $* == 'whoami --help' ]] ;;
   open) [[ $# -eq 1 ]] || exit 43; printf 'open %s\n' "$*" >> "$RAT_SETUP_TRACE" ;;
@@ -61,6 +71,9 @@ if command -v codex >/dev/null; then
 fi
 expect 0 'OK      Rex CLI' scripts/check-setup.sh
 expect 1 'Codex CLI 0.166 or later' scripts/check-setup.sh --legacy-codex
+expect 1 'working Cargo and Rust' scripts/setup.sh --with-acp --open
+expect 2 'absolute path' scripts/launch-acp.sh -- relative-agent
+expect 1 'Missing packaged owner' scripts/launch-acp.sh -- /bin/sh
 expect 1 'Rex CLI with whoami' env RAT_REX=/missing/rex scripts/setup.sh --open
 expect 1 'live Rex pane' env REX_BLOCK=fixture scripts/check-setup.sh --in-rex
 ln -s "$fixture" dist
@@ -70,6 +83,13 @@ unlink dist
 
 expect 42 'OK      Rex CLI' scripts/setup.sh --open
 [[ $(cat "$RAT_SETUP_TRACE") == build ]]
+
+ln -s fake-tool "$fixture/bin/cargo"
+ln -s fake-tool "$fixture/bin/rustc"
+expect 1 'working Cargo and Rust' env FAKE_RUST=1.88.0 scripts/setup.sh --with-acp
+: > "$RAT_SETUP_TRACE"
+expect 41 'OK      cargo' scripts/setup.sh --with-acp --open
+[[ $(cat "$RAT_SETUP_TRACE") == cargo-build ]]
 
 # Stub a successful packaging step to test launch dispatch without opening a GUI.
 cat > scripts/build-app.sh <<'BUILD'

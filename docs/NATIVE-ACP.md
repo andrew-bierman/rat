@@ -8,7 +8,9 @@ If an owner has exited, restarting it in the original Rex block is the [Rust own
 
 ## Configure New Conversation
 
-Build the owner with `cargo build --locked --features acp-wire --bin rat-rex-owner --manifest-path rust/rat-core/Cargo.toml`. Start Rat from a trusted environment with these settings.
+Run `./scripts/setup.sh --with-acp` to package the owner in the local development app. Then run `./scripts/launch-acp.sh -- /absolute/path/to/trusted-acp-agent ARG` with your chosen ACP executable and its arguments. The launcher passes the packaged owner path, a JSON argument array, and the current working directory to Rat.
+
+For manual launches, the same settings are available as environment variables.
 
 | Variable | Value |
 | --- | --- |
@@ -25,10 +27,10 @@ The Codex sidebar, hook, and pane links continue to work. The ACP view shows com
 
 ## Disposable native Rex test
 
-Build the owner as above, then run the Swift suite with a local Rex CLI and Python 3 available.
+Package the owner as above, then run the Swift suite with a local Rex CLI and Python 3 available.
 
 ```sh
-RAT_TEST_OWNER="$PWD/rust/rat-core/target/debug/rat-rex-owner" \
+RAT_TEST_OWNER="$PWD/dist/Rat.app/Contents/MacOS/rat-rex-owner" \
 RAT_TEST_PYTHON="$(command -v python3)" \
 swift test -Xswiftc -warnings-as-errors
 ```
