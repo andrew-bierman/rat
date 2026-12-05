@@ -13,6 +13,21 @@ experiments/terminal-app-host/test-new-instance.sh /path/to/pinned/terminal-app
 
 The Rex test starts a private server and checks two logical tabs, the failed native binding gate, and independent launch plans from two sessions. It expects zero app clients and never invokes terminal-app. The separate Launch Services fixture starts two instances of one windowless test bundle and checks their PIDs and distinct arguments. It never opens or captures a window.
 
+Run the live Rex dispatch probe and the two-owner integration with a locally built, trusted owner executable:
+
+```sh
+python3 experiments/terminal-app-host/test-rex-focus-dispatch.py
+RAT_TEST_OWNER="/absolute/path/to/rat-rex-owner" \
+  RAT_TEST_PYTHON="$(command -v python3)" \
+  swift test -Xswiftc -warnings-as-errors --filter TerminalAppPanelIntegrationTests
+```
+
+The dispatch probe uses real Rex PTYs. An explicit block ID reaches only its own terminal, and a block ID from another session is rejected. After the logical focus moves and the session revision changes, the same API still accepts a key for the original block. The installed `block.event` schema has only `session_id`, `block_id`, and `event`, so callers cannot give it an expected focus generation or native window. This test deliberately exercises stale delivery only in its private fixture. [Rex input event API](https://www.superlogical.com/rex/docs/reference/api#blockevent)
+
+The same fixture then gives one dispatcher exclusive responsibility for selecting its two logical windows. Inside one lock, each dispatch compares the server instance, session, window, block, and Rex session revision before sending a real key to the matching PTY. It checks retargeting, focus returning with a newer revision, forged bindings, and a concurrent retarget held outside the transaction. The lock only protects participants in this fixture. A normal Rex GUI or another Rex connection could change focus outside it. Production needs this check inside a first-party client or server dispatch operation, with authoritative native window evidence. Rex documents serialization per connection and does not expose this transaction through `block.event` or `client.key`. [Rex server API](https://www.superlogical.com/rex/docs/reference/api#clientkey)
+
+The two-owner test starts two real Rust owners behind a private Rex server. The deterministic agents deliberately return the same ACP ID. Exact reopening still routes each prompt and replay to its own owner. Restarting the first owner in its original Rex block produces exactly one ACP `session/resume` and preserves its transcript. The second owner stays live, and each audit records exactly one `session/new`. These checks exercise the owner transport. GUI input and rendering remain unverified.
+
 ## Test-only configuration
 
 The Rex module `rex/rat_terminal_app.lua` takes two absolute paths. Put it beside the **disposable server’s** `init.lua` to try the guarded actions.
