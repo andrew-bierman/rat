@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 # Isolated Python excludes the script directory. This path contains checked-in test helpers.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from opencode import owner_call, request, rex_server, until
+from attachments import check, observe
 
 
 class Messages(BaseHTTPRequestHandler):
@@ -30,13 +31,14 @@ class Messages(BaseHTTPRequestHandler):
         if self.path.split("?")[0] != "/v1/messages":
             self.send_error(400, "Unexpected fixture request")
             return
+        observe(self.server, body["messages"])
         users = [item for item in body["messages"] if item["role"] == "user"]
         latest = json.dumps(users[-1])
         recovered = "matrix-42" in json.dumps(users[:-1])
         self.server.requests.append((latest, recovered))
         write_path = None
         if "write permission" in latest and body.get("tools"):
-            kind = "allow" if "allow" in latest else "reject"
+            kind = "cancel" if "cancel" in latest else "allow" if "allow" in latest else "reject"
             write_path = self.server.workspace / f"{kind}.txt"
         parts = ["fixture ", "recalled matrix-42" if recovered and "recall" in latest else "reply"]
         message = {
@@ -229,6 +231,16 @@ def exercise(root, session, block, provider):
         else:
             assert not target.exists()
     print("PASS explicit approval and rejection of a disposable write", flush=True)
+    with request(root, "submit", text="write permission cancel") as pending:
+        turn = until("permission before Stop", permission)
+        assert owner_call(root, "stop", turn_id=turn["id"]) == {"queued": True}
+        assert json.load(pending) == {"error": "ACP turn cancelled"}
+    turn = owner_call(root, "events", cursor=0)["turn"]
+    assert turn["stop_reason"] == "cancelled" and not turn["permissions"]
+    assert not (provider.workspace / "cancel.txt").exists()
+    assert owner_call(root, "submit", text="after permission cancellation") == {"cursor": 8}
+    print("PASS Stop clears pending permission and leaves the same session usable", flush=True)
+    check(root, provider.workspace, provider, owner_call, request)
 
 
 if __name__ == "__main__":
@@ -240,6 +252,7 @@ if __name__ == "__main__":
         root.mkdir()
         with ThreadingHTTPServer(("127.0.0.1", 0), Messages) as provider:
             provider.requests = []
+            provider.attachments_seen = set()
             service = Thread(target=provider.serve_forever, daemon=True)
             service.start()
             try:

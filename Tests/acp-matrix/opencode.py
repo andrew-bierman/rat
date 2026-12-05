@@ -21,7 +21,10 @@ class Provider(BaseHTTPRequestHandler):
         if self.path != "/v1/chat/completions" or body.get("model") != "matrix":
             self.send_error(400, "Unexpected fixture request")
             return
+        from attachments import observe
+
         messages = body["messages"]
+        observe(self.server, messages)
         user_index = next(i for i in range(len(messages) - 1, -1, -1)
                           if messages[i]["role"] == "user")
         latest = json.dumps(messages[user_index])
@@ -69,6 +72,7 @@ class Provider(BaseHTTPRequestHandler):
 def server():
     with ThreadingHTTPServer(("127.0.0.1", 0), Provider) as http:
         http.requests = []
+        http.attachments_seen = set()
         worker = Thread(target=http.serve_forever, daemon=True)
         worker.start()
         try:
@@ -272,11 +276,15 @@ def run(opencode, owner, rex, root, provider):
         assert not any(entry[2] for entry in provider.requests[first_request:])
         assert owner_call(root, "submit", text="after permission cancellation") == {"cursor": 8}
         print("PASS cancellation clears a pending permission without reading the fixture file", flush=True)
+        from attachments import check
+
+        check(root, work, provider, owner_call, request)
         subprocess.run(cli + ["block", "close", pane["block_ids"][0]], env=env,
                        cwd=root, check=True, timeout=5, stdout=subprocess.DEVNULL)
 
 
 if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
     if sys.platform != "darwin" or len(sys.argv) != 4:
         sys.exit("Usage on macOS: scripts/qualify-acp --opencode-fixture OPENCODE RAT_REX_OWNER REX")
     binaries = [str(Path(arg).resolve(strict=True)) for arg in sys.argv[1:]]
