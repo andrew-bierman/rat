@@ -1,8 +1,17 @@
 name: Rat Rust session proof
 
 on:
+  pull_request:
+    paths:
+      - 'rust/rat-core/**'
+      - '.github/workflows/rat-rust-proof.yml'
+      - 'docs/RUST-ACP-PROOF.md'
   push:
-    branches: [rat/rust-acp-session-proof-584d84c]
+    branches: [main]
+    paths:
+      - 'rust/rat-core/**'
+      - '.github/workflows/rat-rust-proof.yml'
+      - 'docs/RUST-ACP-PROOF.md'
 
 permissions:
   contents: read
