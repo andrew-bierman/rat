@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+if [ "$#" -ne 1 ]; then
+    echo "Usage: scripts/qualify-acp --synthetic" >&2
+    exit 2
+fi
+if [ "$1" != --synthetic ]; then
+    echo "Only --synthetic is supported. No provider launch is available." >&2
+    exit 2
+fi
+root=$(CDPATH='' cd -- "$(dirname -- "$0")/.." && pwd)
+exec python3 -I -B "$root/Tests/acp-matrix/check.py"
