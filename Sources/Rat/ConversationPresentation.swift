@@ -69,25 +69,9 @@ struct ConversationContent: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 24) {
+                    LazyVStack(alignment: .leading, spacing: 20) {
                         ForEach(turns ?? []) { turn in
-                            HStack(alignment: .top, spacing: 12) {
-                                let isUser = turn.role == "user"
-                                Image(systemName: isUser ? "person.crop.circle" : "sparkles")
-                                    .foregroundStyle(.secondary)
-                                    .frame(width: 20)
-                                    .accessibilityHidden(true)
-                                VStack(alignment: .leading, spacing: 7) {
-                                    Text(isUser ? "You" : "Codex")
-                                        .font(.subheadline.weight(.semibold))
-                                        .accessibilityAddTraits(.isHeader)
-                                    Text(turn.text)
-                                        .font(.body)
-                                        .lineSpacing(4)
-                                        .textSelection(.enabled)
-                                }
-                            }
-                            .frame(maxWidth: .infinity, alignment: .leading)
+                            message(for: turn)
                         }
                         Color.clear.frame(height: 1).id("latest")
                     }
@@ -106,7 +90,7 @@ struct ConversationContent: View {
                 HStack(alignment: .bottom, spacing: 8) {
                     TextField("Message Codex", text: $draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
-                        .lineLimit(2...6)
+                        .lineLimit(1...6)
                         .disabled(send == nil)
                     Button("Send", systemImage: "arrow.up") { send?() }
                         .buttonStyle(.borderedProminent)
@@ -116,8 +100,32 @@ struct ConversationContent: View {
             }
             .frame(maxWidth: 620)
             .padding(.horizontal, 28)
-            .padding(.vertical, 14)
+            .padding(.vertical, 10)
             .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private func message(for turn: Turn) -> some View {
+        let isUser = turn.role == "user"
+        let text = Text(turn.text)
+            .font(.body)
+            .lineSpacing(4)
+            .textSelection(.enabled)
+            .accessibilityLabel(isUser ? Text("You: \(turn.text)") : Text("Codex: \(turn.text)"))
+
+        if isUser {
+            HStack(spacing: 0) {
+                Spacer(minLength: 36)
+                text
+                    .padding(.horizontal, 13)
+                    .padding(.vertical, 8)
+                    .background(.primary.opacity(0.09), in: RoundedRectangle(cornerRadius: 14))
+                    .frame(maxWidth: 408, alignment: .trailing)
+            }
+        } else {
+            text
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
     }
 }
