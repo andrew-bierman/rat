@@ -27,4 +27,32 @@ Quit KittyBrowser with **Ctrl+Q**. On normal exit the launcher removes the view 
 
 ## Scope
 
-KittyBrowser takes care of Chrome and Kitty graphics. Compared with the Pixel experiment, this path uses an installed Chrome and a pinned KittyBrowser binary, and removes the need to package patched Electron, a preload, or a Rat renderer host. The view is deliberately read-only. The smallest interactive follow-up is an explicit Rat action in Rex that sends one user-confirmed prompt to the same pinned owner through its existing private IPC. Keep that action in the trusted launcher or Rex UI so the static page never receives generic browser control or write access to the owner.
+KittyBrowser takes care of Chrome and Kitty graphics. Compared with the Pixel experiment, this path uses an installed Chrome and a pinned KittyBrowser binary, and removes the need to package patched Electron, a preload, or a Rat renderer host. The browser view is deliberately read-only. The separate terminal command below sends one confirmed prompt without exposing the owner to the page.
+
+## Send a prompt from Rex on macOS
+
+Open the view with this version of the launcher. From another terminal block in
+the same Rex session, run the command printed at launch:
+
+```sh
+python3 /absolute/rat/experiments/kittybrowser/presenter.py prompt "$VIEW"
+```
+
+Type one line, then enter **y** to send. A blank line, declining confirmation,
+or interrupting the draft cancels. After a confirmed turn, run `refresh` to see it
+in the browser. A lost or unconfirmed response is never retried by the command.
+Check replay before sending anything else.
+
+The command verifies the view, owner's state directory and socket instance,
+connected process, exact Rex location and ACP session before sending. If the
+owner restarts or the socket changes, reopen the view before composing again.
+This uses the owner's documented Unix request protocol directly so the terminal
+can verify the connected process on the actual submission socket.
+
+KittyBrowser remains a completed-turn viewer. The terminal asks for one prompt.
+Live approval choices, agent questions and Stop remain outside this command.
+This experiment also makes no changes to the separate native Rat UI. Use a
+presenter that exposes live owner controls for turns that require them.
+The standalone [Rex Lua script API](https://www.superlogical.com/rex/docs/reference/lua#custom-ui)
+does not provide a palette text prompt, so this command needs no Rex action or
+configuration change.
