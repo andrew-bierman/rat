@@ -1,0 +1,19 @@
+name: Rat Rust session proof
+
+on:
+  push:
+    branches: [rat/rust-acp-session-proof-584d84c]
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test dependency-free proof
+        run: cargo test --manifest-path rust/rat-core/Cargo.toml --locked --offline
