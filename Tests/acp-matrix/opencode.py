@@ -100,8 +100,8 @@ def rex_server(rex, root, env):
                     process.wait(timeout=5)
 
 
-def until(stage, check):
-    deadline = time.monotonic() + 12
+def until(stage, check, *, timeout=12):
+    deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         try:
             result = check()

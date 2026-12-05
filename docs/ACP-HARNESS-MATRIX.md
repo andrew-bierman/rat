@@ -16,6 +16,7 @@ The versions and reopen hints are from the December 5 upstream registry probe. T
 | OpenCode 2.3.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
 | OpenCode 2.4.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
 | Gemini CLI 0.72.0 | Native, `gemini --acp`. [ACP mode](https://geminicli.com/docs/cli/acp-mode/) | Load | NT | NT | NT | NT | NT | NT | NT | NT |
+| Gemini CLI 0.72.0 with synthetic Gemini API | Native official build, Rat owner and disposable Rex, fake `generateContent` backend. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
 | Kiro CLI 3.8.2 | Native, `kiro-cli acp`. Pin the engine for each run. The vendor documents an auth-gated handshake and `session/load`. [Kiro ACP docs](https://kiro.dev/docs/cli/acp/) | Load documented. Probe reported no reopen capability. Verify with the intended engine after authorization. | NT | NT | NT | NT | NT | NT | NT | NT |
 | Cursor 2026.12.02 | Native, registry-distributed `cursor-agent acp`. The original vendor guide URL redirects to Grok Build documentation. This row applies to the Cursor artifact identified in the registry. [Registry manifest](https://github.com/agentclientprotocol/registry/blob/main/cursor/agent.json) · [Vendor ACP announcement](https://forum.cursor.com/t/cursor-is-now-available-in-jetbrains-ides/153584) | Load | NT | NT | NT | NT | NT | NT | NT | NT |
 | goose 1.61.1 | Native, `goose acp`. Included because the registry lists it and its maintainers document local inference with Ollama. [Registry manifest](https://github.com/agentclientprotocol/registry/blob/main/goose/agent.json) · [Stdio docs](https://github.com/aaif-goose/goose/blob/main/documentation/docs/gdk/acp/index.md) · [Provider docs](https://goose-docs.ai/docs/getting-started/providers/) | Load | NT | NT | NT | NT | NT | NT | NT | NT |
@@ -32,6 +33,24 @@ The versions and reopen hints are from the December 5 upstream registry probe. T
 | Negotiated typed attachments | Gate image, audio, and embedded resource blocks independently on `promptCapabilities.image`, `audio`, and `embeddedContext`. Check type, MIME and payload preservation with synthetic data for every advertised type. Include resource links as ACP content and verify any dereference uses the authorized scope. Make an unsupported attachment visible to the user before send and verify that no unsupported block or file bytes go on the wire. |
 
 Exact reopen is a Rat qualification requirement, though each protocol reopen method is capability-gated. Rat must handle attachment negotiation even if a harness offers none of the optional media types. Session listing, forking, deleting, closing, modes, model/config controls, thought streams, elicitation, terminal and filesystem proxying, extra MCP transports, and vendor extensions are outside the required baseline. Auth is a prerequisite where the agent requires it. The portable flow uses the standard ACP wire methods and each agent's offered permissions. [Initialization](https://agentclientprotocol.com/protocol/v1/initialization) · [Session setup](https://agentclientprotocol.com/protocol/v1/session-setup) · [Prompt turn](https://agentclientprotocol.com/protocol/v1/prompt-turn) · [Tool calls](https://agentclientprotocol.com/protocol/v1/tool-calls) · [Content](https://agentclientprotocol.com/protocol/v1/content) · [Transport](https://agentclientprotocol.com/protocol/v1/transports)
+
+## Gemini CLI receipt
+
+The official `@google/gemini-cli@0.72.0` package ran in native ACP mode on macOS arm64 through the Rat owner from commit `3155ed9` (same Rust owner source as `b304fd1`). The npm tarball integrity was `sha512-xPmxRGr5Aur4/Kru8qdLNYxpXgc68UcHeQiu4Kt96HqH+5SMU32ND66tZCtgTkYeCC2uKrGP6MzIepOk/yl5ww==`. The CLI entry SHA-256 was `9ec85c9d9965363fdd4f71fcb07679770234babd4035bd85c0864f2b1e68e4ad`. The test sent each synthetic response from a loopback fixture that implements the Gemini content-streaming and function-call shapes. [ACP mode](https://geminicli.com/docs/cli/acp-mode/) · [Endpoint override](https://geminicli.com/docs/reference/configuration/) · [Streaming API](https://ai.google.dev/api/generate-content#method:-models.streamgeneratecontent)
+
+```sh
+stage=$(mktemp -d /private/tmp/rat-gemini-package.XXXXXX)
+mkdir "$stage/home"
+touch "$stage/user.npmrc" "$stage/global.npmrc"
+env -i PATH="$PATH" HOME="$stage/home" npm_config_cache="$stage/cache" \
+  npm --prefix "$stage" install --ignore-scripts --no-audit --no-fund \
+  --userconfig="$stage/user.npmrc" --globalconfig="$stage/global.npmrc" \
+  --registry=https://registry.npmjs.org --save-exact @google/gemini-cli@0.72.0
+scripts/qualify-acp-gemini "$(command -v node)" "$stage/node_modules/.bin/gemini" \
+  rust/rat-core/target/debug/rat-rex-owner "$(command -v rex)"
+```
+
+The isolated child uses a fresh Gemini home and user settings for API-key mode with a dummy fixture string. The network policy allows only the fixture’s specific loopback port, and the runner verifies denial of a synthetic sibling file. Package retrieval uses the public npm registry. No Google account or genuine key is used at runtime. The explicit model flag avoided the default model routing delay observed in the first probe. The verified run observed ordered streaming, exact reopen with prior context, independent approve and reject with an observable synthetic write only on approval, and Stop both while streaming and while permission was pending. The same session accepted a prompt after each cancellation. Real inference, typed attachments, and product UI remain pending.
 
 ## Executed evidence
 
