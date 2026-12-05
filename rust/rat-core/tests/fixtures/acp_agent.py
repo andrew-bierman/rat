@@ -72,11 +72,15 @@ with open(audit_path, "a", encoding="utf-8", buffering=1) as audit:
         if method == "initialize":
             assert params["protocolVersion"] == 1
             audit.write("initialize:1\n")
-            caps = {} if mode == "unsupported" else {"sessionCapabilities": {"resume": {}}}
+            caps = {}
+            if mode not in {"unsupported", "lifecycle-load", "load-reject"}:
+                caps["sessionCapabilities"] = {"resume": {}}
+            if mode in {"lifecycle-load", "load-reject", "reject"}:
+                caps["loadSession"] = True
             send({"id": key, "result": {"protocolVersion": 1, "agentCapabilities": caps}})
         elif method == "session/new":
             audit.write("session/new\n")
-            assert mode in {"create", "lifecycle"} and not active and params["cwd"] == cwd
+            assert mode in {"create", "lifecycle", "lifecycle-load"} and not active and params["cwd"] == cwd
             active = True
             send({"id": key, "result": {"sessionId": session_id}})
         elif method == "session/resume":
@@ -88,12 +92,24 @@ with open(audit_path, "a", encoding="utf-8", buffering=1) as audit:
             else:
                 active = True
                 send({"id": key, "result": {}})
+        elif method == "session/load":
+            audit.write(f"session/load:{params['sessionId']}:{params['cwd']}\n")
+            assert params["sessionId"] == session_id and params["cwd"] == cwd
+            assert not active and mode in {"lifecycle-load", "load-reject"}
+            if mode == "load-reject":
+                send({"id": key, "error": {"code": -32002, "message": "Unknown session"}})
+            else:
+                update("user_message_chunk", content={"type": "text", "text": "one"})
+                update("agent_message_chunk", content={"type": "text", "text": "reply one"})
+                audit.write("load-history:replayed\n")
+                active = True
+                send({"id": key, "result": {}})
         elif method == "session/prompt":
             assert active and params["sessionId"] == session_id
             text = params["prompt"][0]["text"]
             audit.write(f"session/prompt:{session_id}:{text}\n")
             assert pending is None
-            if mode == "lifecycle" and text in {"permission fixture", "stop fixture"}:
+            if mode in {"lifecycle", "lifecycle-load"} and text in {"permission fixture", "stop fixture"}:
                 pending = key
                 update("agent_message_chunk", content={"type": "text", "text": "before permission; "})
                 update("tool_call", toolCallId="fixture-tool", title="Inspect fixture file", status="pending")
@@ -104,7 +120,7 @@ with open(audit_path, "a", encoding="utf-8", buffering=1) as audit:
                 update("agent_message_chunk", content={"type": "text", "text": chunk})
             send({"id": key, "result": {"stopReason": "end_turn"}})
         elif method == "session/cancel":
-            assert mode == "lifecycle" and pending is not None and not cancelling
+            assert mode in {"lifecycle", "lifecycle-load"} and pending is not None and not cancelling
             assert params["sessionId"] == session_id and key is None
             cancelling = True
             audit.write(f"session/cancel:{session_id}\n")

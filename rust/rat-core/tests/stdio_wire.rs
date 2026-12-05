@@ -75,12 +75,17 @@ fn stdio_v1_creates_once_replays_and_resumes_the_saved_session() {
     let before = fs::read(&path).unwrap();
     let unsupported = Session::reopen(&path, origin.clone(), fixture.adapter("unsupported"))
         .err().expect("unsupported resume must fail");
-    assert_eq!(unsupported.to_string(), "The agent does not advertise ACP session/resume");
+    assert_eq!(unsupported.to_string(), "The agent does not advertise ACP session/resume or session/load");
     assert!(matches!(
-        Session::reopen(&path, origin, fixture.adapter("reject")),
+        Session::reopen(&path, origin.clone(), fixture.adapter("reject")),
+        Err(Failure::ResumeUnavailable)
+    ));
+    assert!(matches!(
+        Session::reopen(&path, origin, fixture.adapter("load-reject")),
         Err(Failure::ResumeUnavailable)
     ));
     assert_eq!(fs::read(&path).unwrap(), before);
+    let rejected_load = format!("session/load:saved-acp-session:{}", fixture.0.display());
     assert_eq!(
         fixture.audit().lines().collect::<Vec<_>>(),
         [
@@ -89,6 +94,7 @@ fn stdio_v1_creates_once_replays_and_resumes_the_saved_session() {
             "spawn:resume", "initialize:1", "session/resume:saved-acp-session",
             "session/prompt:saved-acp-session:three", "spawn:unsupported", "initialize:1",
             "spawn:reject", "initialize:1", "session/resume:saved-acp-session",
+            "spawn:load-reject", "initialize:1", rejected_load.as_str(),
         ]
     );
 }
