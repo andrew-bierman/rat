@@ -13,6 +13,7 @@ from tempfile import TemporaryDirectory
 # Isolated Python excludes the script directory. This path contains checked-in test helpers.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from opencode import owner_call, request, rex_server, until
+from attachments import check, observe
 
 
 class Gemini(BaseHTTPRequestHandler):
@@ -32,6 +33,7 @@ class Gemini(BaseHTTPRequestHandler):
             self.send_error(400, "Unexpected fixture request")
             return
 
+        observe(self.server, body["contents"])
         turns = [item for item in body["contents"] if item["role"] == "user"]
         latest = json.dumps(turns[-1])
         recovered = "matrix-42" in json.dumps(turns[:-1])
@@ -226,6 +228,7 @@ def exercise(root, session, block, provider):
     assert not (provider.workspace / "cancel.txt").exists()
     assert owner_call(root, "submit", text="after permission cancellation") == {"cursor": 8}
     print("PASS Stop clears pending permission and leaves the same session usable", flush=True)
+    check(root, provider.workspace, provider, owner_call, request, missing=("image",), linked_contents=True)
 
 
 if __name__ == "__main__":
@@ -237,6 +240,7 @@ if __name__ == "__main__":
         root.mkdir()
         with ThreadingHTTPServer(("127.0.0.1", 0), Gemini) as provider:
             provider.requests = []
+            provider.attachments_seen = set()
             service = Thread(target=provider.serve_forever, daemon=True)
             service.start()
             try:

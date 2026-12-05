@@ -1,6 +1,6 @@
 # Rat ACP harness qualification
 
-Evidence reviewed December 5, 2026. Seven documented agent routes were identified. OpenCode 2.3.2 and 2.4.2 passed the text lifecycle through Rat’s owner and a disposable Rex server with a synthetic inference backend. Product UI, typed attachments, real inference, and all other harnesses remain pending.
+Evidence reviewed December 5, 2026. Seven documented agent routes were identified. The fixtures below exercise selected flows through Rat’s owner with synthetic backends. Public qualification still needs evidence for the relevant product UI and real inference configurations.
 
 ## Documented routes and Rat results
 
@@ -13,12 +13,12 @@ The versions and reopen hints are from the December 5 upstream registry probe. T
 | Codex 2.13.0 (adapter) | Adapter, `codex-acp` from `@agentclientprotocol/codex-acp`. Wraps Codex App Server. [Adapter docs](https://github.com/agentclientprotocol/codex-acp) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
 | Codex ACP 2.13.0 with synthetic App Server | Actual registry adapter and Rat owner in disposable Rex. The App Server process is a fixture. | Exact resume, one thread start | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
 | Claude Code 0.115.0 (adapter) | Adapter, `claude-agent-acp` from `@agentclientprotocol/claude-agent-acp`. Uses the Claude Agent SDK. Upstream registry ID is `claude-acp`. [Adapter docs](https://github.com/agentclientprotocol/claude-agent-acp) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
-| Claude ACP 0.115.0 with Claude Code 2.1.333 | Official release pair, Rat owner and disposable Rex, synthetic Messages backend. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
+| Claude ACP 0.115.0 with Claude Code 2.1.333 | Official release pair, Rat owner and disposable Rex, synthetic Messages backend. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS image, embedded text, and file-link reference |
 | OpenCode 2.4.5 | Native, `opencode acp`. Vendor docs show image and embedded context support. Local inference is documented. [ACP reference](https://opencode.ai/docs/cli/acp/) · [Provider docs](https://opencode.ai/docs/providers/#ollama) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
-| OpenCode 2.3.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
-| OpenCode 2.4.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
+| OpenCode 2.3.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS image, embedded text, and file-link reference |
+| OpenCode 2.4.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS image, embedded text, and file-link reference |
 | Gemini CLI 0.72.0 | Native, `gemini --acp`. [ACP mode](https://geminicli.com/docs/cli/acp-mode/) | Load | NT | NT | NT | NT | NT | NT | NT | NT |
-| Gemini CLI 0.72.0 with synthetic Gemini API | Native official build, Rat owner and disposable Rex, fake `generateContent` backend. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
+| Gemini CLI 0.72.0 with synthetic Gemini API | Native official build, Rat owner and disposable Rex, fake `generateContent` backend. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | PASS embedded text and file-link reference. PNG missing at provider in mixed turn. |
 | Kiro CLI 3.8.2 | Native, `kiro-cli acp`. Pin the engine for each run. The vendor documents an auth-gated handshake and `session/load`. [Kiro ACP docs](https://kiro.dev/docs/cli/acp/) | Load documented. Probe reported no reopen capability. Verify with the intended engine after authorization. | NT | NT | NT | NT | NT | NT | NT | NT |
 | Cursor 2026.12.02 | Native, registry-distributed `cursor-agent acp`. The original vendor guide URL redirects to Grok Build documentation. This row applies to the Cursor artifact identified in the registry. [Registry manifest](https://github.com/agentclientprotocol/registry/blob/main/cursor/agent.json) · [Vendor ACP announcement](https://forum.cursor.com/t/cursor-is-now-available-in-jetbrains-ides/153584) | Load | NT | NT | NT | NT | NT | NT | NT | NT |
 | goose 1.61.1 | Native, `goose acp`. Included because the registry lists it and its maintainers document local inference with Ollama. [Registry manifest](https://github.com/agentclientprotocol/registry/blob/main/goose/agent.json) · [Stdio docs](https://github.com/aaif-goose/goose/blob/main/documentation/docs/gdk/acp/index.md) · [Provider docs](https://goose-docs.ai/docs/getting-started/providers/) | Load | NT | NT | NT | NT | NT | NT | NT | NT |
@@ -52,7 +52,7 @@ scripts/qualify-acp-gemini "$(command -v node)" "$stage/node_modules/.bin/gemini
   rust/rat-core/target/debug/rat-rex-owner "$(command -v rex)"
 ```
 
-The isolated child uses a fresh Gemini home and user settings for API-key mode with a dummy fixture string. The network policy allows only the fixture’s specific loopback port, and the runner verifies denial of a synthetic sibling file. Package retrieval uses the public npm registry. No Google account or genuine key is used at runtime. The explicit model flag avoided the default model routing delay observed in the first probe. The verified run observed ordered streaming, exact reopen with prior context, independent approve and reject with an observable synthetic write only on approval, and Stop both while streaming and while permission was pending. The same session accepted a prompt after each cancellation. Real inference, typed attachments, and product UI remain pending.
+The isolated child uses a fresh Gemini home and user settings for API-key mode with a dummy fixture string. The network policy allows only the fixture’s specific loopback port, and the runner verifies denial of a synthetic sibling file. Package retrieval uses the public npm registry. No Google account or genuine key is used at runtime. The explicit model flag avoided the default model routing delay observed in the first probe. The verified run observed ordered streaming, exact reopen with prior context, independent approve and reject with an observable synthetic write only on approval, and Stop both while streaming and while permission was pending. The same session accepted a prompt after each cancellation. The attachment follow-up below records Gemini’s typed prompt behavior. Real inference and product UI remain pending.
 
 ## Executed evidence
 
@@ -67,7 +67,7 @@ Run `scripts/qualify-acp --synthetic` with Python 3. The fixed fixture runs as a
 | Outside-workspace synthetic sentinel denied by the fixture and by the synthetic client's ACP response, Python socket creation denied | PASS |
 | Malformed stdout, RPC error, response timeout | PASS, all surfaced at the failing method |
 
-The synthetic contract run leaves image and audio payloads, link resolution, Rat’s UI and owner wiring, and real harness behavior outside its evidence. The macOS Swift suite passed 13 tests and skipped its opt-in native owner lifecycle test. All six Rust tests with the ACP wire feature passed offline in the OpenCode follow-up. The source under review still supplies a text-only prompt through the Rust owner. Its existing [stdio and Rex-owner fixtures](../rust/rat-core/tests/) and [disposable native Rex test](NATIVE-ACP.md#disposable-native-rex-test) are separate product checks. The synthetic contract run used no provider process, authentication, inference, or original Rex session.
+The synthetic contract run leaves image and audio payloads, link resolution, Rat’s UI and owner wiring, and real harness behavior outside its evidence. The macOS Swift suite passed 13 tests and skipped its opt-in native owner lifecycle test. All six Rust tests with the ACP wire feature passed offline in the OpenCode follow-up. The initial qualification used the text-only owner. Commit `b7ba281` added rich owner prompts, which the attachment receipt below exercises. Its existing [stdio and Rex-owner fixtures](../rust/rat-core/tests/) and [disposable native Rex test](NATIVE-ACP.md#disposable-native-rex-test) are separate product checks. The synthetic contract run used no provider process, authentication, inference, or original Rex session.
 
 ## Installed OpenCode receipt
 
@@ -83,7 +83,7 @@ The opt-in macOS runner takes explicit paths to trusted, already-installed binar
 
 The owner observed two ordered text chunks before completing the first turn. The restarted owner retained the exact Rex binding and ACP ID, and the first turn’s token appeared in the subsequent provider request. Rejection produced an ACP `cancelled` turn and withheld the read marker. Explicit approval delivered the marker. Stop cancelled a streaming turn and separately cleared a pending permission, and the same session accepted the next prompt. When the probe allowed outbound loopback only to the fake provider port, OpenCode initialized but `session/new` returned `-32603` with `Internal error: OpenCode server is unavailable`. The successful run also allowed OpenCode’s private loopback connection while keeping external egress blocked.
 
-The runner exercises the owner socket without driving the product UI. It sends text prompts through the owner, so image, audio, embedded context, and resource links remain untested through Rat. No genuine inference, provider credentials, or original Rex sessions were used. The other documented ACP executables or adapters were absent from PATH, and the installed bare Codex and Claude CLIs were not used as substitutes.
+The runner exercises the owner socket. The text receipt above predates the current owner’s rich attachment path. The attachment receipt below records the follow-up. No genuine inference, provider credentials, or original Rex sessions were used. The other documented ACP executables or adapters were absent from PATH, and the installed bare Codex and Claude CLIs were not used as substitutes.
 
 ## Installed Codex ACP adapter receipt
 
@@ -137,4 +137,16 @@ The runner uses a fresh workspace, XDG and home paths, a Claude config and temp 
 
 Rat observed ordered chunks before completion and reopened the exact Rex binding and ACP ID. The fake endpoint received the earlier token with the post-restart prompt. Cancellation left the same session usable. For permissions, the fake endpoint emitted two `Write` tool calls. Rat presented the offered options, and the rejected file stayed absent while the approved file contained the expected fixture bytes. The runner closed its pane, stopped the server and backend, and removed its disposable state.
 
-An initial probe with a generic `TMPDIR` hit `session/new` error `-32603`, `temp_dir_unusable`, while the CLI tried to create its default shared temp path. The verified run sets `CLAUDE_CODE_TMPDIR` to the disposable temp directory and keeps the sandbox in place. Typed attachments, cancel while a permission is pending, product UI, and real model inference remain untested.
+An initial probe with a generic `TMPDIR` hit `session/new` error `-32603`, `temp_dir_unusable`, while the CLI tried to create its default shared temp path. The verified run sets `CLAUDE_CODE_TMPDIR` to the disposable temp directory and keeps the sandbox in place. The follow-up below covers typed attachments and stopping while a write permission is pending. Product UI and real model inference remain untested.
+
+## Current owner attachment receipt
+
+The existing qualification runners were rerun with the locally built Rust owner at `62f8863`. OpenCode 2.3.2, OpenCode 2.4.2, the Claude ACP 0.115.0 release pair, and Gemini CLI 0.72.0 all exposed the owner’s image, embedded-context, and resource-link flags. A mixed turn sent a synthetic 1×1 PNG, inline text, and a link to a disposable workspace file. The owner replayed the PNG bytes and MIME type, inline text, and exact resource link and size. The owner reported audio unavailable and rejected an audio request before its journal cursor advanced.
+
+| Harness | PNG at fake provider | Embedded text at fake provider | Workspace file reference at fake provider |
+| --- | --- | --- | --- |
+| OpenCode 2.3.2 and 2.4.2 | Exact PNG and MIME | Exact marker | Filename present |
+| Claude Code 2.1.333 via ACP 0.115.0 | Exact PNG and MIME | Exact marker | Filename present |
+| Gemini CLI 0.72.0 | PNG bytes absent from the mixed prompt’s provider payload | Exact marker | Filename and synthetic file contents present |
+
+The Gemini check records the gap as a known limit. It does not establish behavior for image-only prompts or every model route. The file-link check establishes reference forwarding for OpenCode and Claude. Gemini also included the linked fixture contents. No real files, credentials, product UI, or genuine inference were exercised. Claude’s updated runner also confirms Stop clears a pending write permission, keeps that file absent, and leaves the same session usable.
