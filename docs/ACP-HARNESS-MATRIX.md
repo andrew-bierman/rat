@@ -12,6 +12,7 @@ The versions and reopen hints are from the December 5 upstream registry probe. T
 | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | Codex 2.13.0 (adapter) | Adapter, `codex-acp` from `@agentclientprotocol/codex-acp`. Wraps Codex App Server. [Adapter docs](https://github.com/agentclientprotocol/codex-acp) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
 | Claude Code 0.115.0 (adapter) | Adapter, `claude-agent-acp` from `@agentclientprotocol/claude-agent-acp`. Uses the Claude Agent SDK. Upstream registry ID is `claude-acp`. [Adapter docs](https://github.com/agentclientprotocol/claude-agent-acp) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
+| Claude ACP 0.115.0 with Claude Code 2.1.333 | Official release pair, Rat owner and disposable Rex, synthetic Messages backend. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
 | OpenCode 2.4.5 | Native, `opencode acp`. Vendor docs show image and embedded context support. Local inference is documented. [ACP reference](https://opencode.ai/docs/cli/acp/) · [Provider docs](https://opencode.ai/docs/providers/#ollama) | Load and resume | NT | NT | NT | NT | NT | NT | NT | NT |
 | OpenCode 2.3.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
 | OpenCode 2.4.2, installed build | Native, same entry point. Rat owner and disposable Rex with fake provider. See receipt below. | Exact reopen after restart | PASS | PASS | PASS | PASS | PASS | PASS | PASS | NT |
@@ -75,3 +76,23 @@ For each route, record the exact Rat commit, adapter and bundled backend builds 
 - **OpenCode** and **goose** can first be exercised using already-present compatible local models and a fresh local inference instance bound to loopback with external egress blocked. The model must reliably stream and support the harmless permission-triggering tool. Use generated test config, disable default integrations and telemetry, and disable goose system keyring access. The receipt above covers OpenCode with fake completions. Both harnesses still need actual local inference evidence if that setup is part of the launch claim. Hosted variants need separate authorization and their own evidence.
 
 The OpenCode receipts qualify the tested text flows through the owner for those two binary hashes. Full public compatibility remains pending until the required behaviors and capability limits are observed through Rat’s shipping surfaces on the pinned build.
+
+## Claude Code receipt
+
+The official macOS arm64 `claude-agent-acp` 0.115.0 archive bundles Claude Code 2.1.333. Both actual executables ran through the Rat owner from commit `3155ed9` (same Rust owner source as `b304fd1`). Only the Messages inference endpoint was synthetic. The runner checks both binary hashes before launch. [Pinned release](https://github.com/agentclientprotocol/claude-agent-acp/releases/tag/v0.115.0) · [Gateway routing](https://code.claude.com/docs/en/llm-gateway) · [Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)
+
+```sh
+stage=$(mktemp -d /private/tmp/rat-claude-package.XXXXXX)
+curl -fsSL -o "$stage/release.zip" \
+  https://github.com/agentclientprotocol/claude-agent-acp/releases/download/v0.115.0/claude-agent-acp-darwin-arm64.zip
+printf '%s  %s\n' 5aa6e9aa68b68a4e6a450442e886fb066fe5b50f4c964b5879a47027e1d407ce "$stage/release.zip" |
+  shasum -a 256 -c - && unzip -q "$stage/release.zip" -d "$stage"
+scripts/qualify-acp-claude "$stage/claude-agent-acp" "$stage/claude" \
+  rust/rat-core/target/debug/rat-rex-owner "$(command -v rex)"
+```
+
+The runner uses a fresh workspace, XDG and home paths, a Claude config and temp directory, and a separate Rex socket and store. Its child policy blocks Mach service lookups, permits outbound traffic only to the fixture’s ephemeral loopback port, and denies a probe read of a sibling synthetic file. The fixture uses a dummy API-key string to select the gateway path. No vendor account, genuine API credential, hosted inference, or original Rex session is involved.
+
+Rat observed ordered chunks before completion and reopened the exact Rex binding and ACP ID. The fake endpoint received the earlier token with the post-restart prompt. Cancellation left the same session usable. For permissions, the fake endpoint emitted two `Write` tool calls. Rat presented the offered options, and the rejected file stayed absent while the approved file contained the expected fixture bytes. The runner closed its pane, stopped the server and backend, and removed its disposable state.
+
+An initial probe with a generic `TMPDIR` hit `session/new` error `-32603`, `temp_dir_unusable`, while the CLI tried to create its default shared temp path. The verified run sets `CLAUDE_CODE_TMPDIR` to the disposable temp directory and keeps the sandbox in place. Typed attachments, cancel while a permission is pending, product UI, and real model inference remain untested.
