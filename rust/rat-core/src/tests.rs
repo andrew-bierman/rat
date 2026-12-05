@@ -31,13 +31,16 @@ impl Acp for Fake {
         Ok(())
     }
 
-    fn prompt(&mut self, id: &str, text: &str) -> Result<String, Failure> {
+    fn prompt(&mut self, id: &str, text: &str) -> Result<PromptReply, Failure> {
         assert_eq!(id, ID);
         self.calls.lock().unwrap().prompts.push(text.into());
         if self.fail_prompt {
             return Err(Failure::AgentFailed);
         }
-        Ok(format!("reply to {text}"))
+        Ok(PromptReply {
+            text: format!("reply to {text}"),
+            cancelled: false,
+        })
     }
 }
 

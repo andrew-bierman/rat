@@ -13,7 +13,12 @@ use std::{
 pub trait Acp {
     fn new_session(&mut self) -> Result<String, Failure>;
     fn restore_exact(&mut self, session: &str) -> Result<(), Failure>;
-    fn prompt(&mut self, session: &str, text: &str) -> Result<String, Failure>;
+    fn prompt(&mut self, session: &str, text: &str) -> Result<PromptReply, Failure>;
+}
+
+pub struct PromptReply {
+    pub text: String,
+    pub cancelled: bool,
 }
 
 #[derive(Debug)]
@@ -26,6 +31,7 @@ pub enum Failure {
     ResumeUnavailable,
     ResumeUnsupported,
     AgentFailed,
+    Cancelled,
 }
 
 impl fmt::Display for Failure {
@@ -38,6 +44,7 @@ impl fmt::Display for Failure {
             Self::UnresolvedTurn => f.write_str("Previous prompt outcome is unknown"),
             Self::ResumeUnavailable => f.write_str("The saved ACP session cannot be restored"),
             Self::ResumeUnsupported => f.write_str("The agent does not advertise ACP session/resume"),
+            Self::Cancelled => f.write_str("ACP turn cancelled"),
             Self::AgentFailed => f.write_str("ACP agent request failed"),
         }
     }
@@ -171,13 +178,17 @@ impl<A: Acp> Session<A> {
         self.unresolved = true;
         append(&mut self.journal, &[prompt])?;
         let reply = self.agent.prompt(&self.acp_id, prompt)?;
-        append(&mut self.journal, &[&reply])?;
+        append(&mut self.journal, &[&reply.text])?;
         self.turns.push(Turn {
             prompt: prompt.to_owned(),
-            reply,
+            reply: reply.text,
         });
         self.unresolved = false;
-        Ok(())
+        if reply.cancelled {
+            Err(Failure::Cancelled)
+        } else {
+            Ok(())
+        }
     }
 }
 

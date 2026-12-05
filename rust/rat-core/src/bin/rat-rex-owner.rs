@@ -13,11 +13,19 @@ use std::{
     },
     path::{Path, PathBuf},
     process::{Command, ExitCode},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc, Mutex,
+    },
+    thread,
     time::Duration,
 };
 
 use agent_client_protocol::AcpAgentConfig;
-use rat_core::{wire::StdioAcp, RexOrigin, Session};
+use rat_core::{
+    wire::{Interaction, StdioAcp},
+    RexOrigin, Session,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
@@ -89,27 +97,72 @@ struct Launch {
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 enum Request {
     Discover,
-    Replay { cursor: usize },
-    Submit { text: String },
+    Replay {
+        cursor: usize,
+    },
+    Submit {
+        text: String,
+    },
+    Events {
+        turn_id: Option<String>,
+        cursor: usize,
+    },
+    SelectPermission {
+        turn_id: String,
+        permission_id: u64,
+        option_id: String,
+    },
+    Stop {
+        turn_id: String,
+    },
 }
 
-fn handle(session: &mut Session<StdioAcp>, location: &Location, request: Request) -> Result<Value> {
-    match request {
-        Request::Discover => Ok(json!({
-            "version": 1, "rex": location, "acp_session_id": session.binding().1,
-        })),
-        Request::Replay { cursor } => {
-            let turns = session.replay(cursor).ok_or("Cursor beyond the journal")?;
-            let next_cursor = cursor + turns.len();
-            let turns: Vec<_> = turns
-                .iter()
-                .map(|turn| json!({"prompt": turn.prompt, "reply": turn.reply}))
-                .collect();
-            Ok(json!({"cursor": next_cursor, "turns": turns}))
-        }
-        Request::Submit { text } => {
-            session.submit(&text)?;
-            Ok(json!({"cursor": session.replay(0).unwrap_or_default().len()}))
+struct Owner {
+    discovery: Value,
+    session: Mutex<Session<StdioAcp>>,
+    submission: Mutex<()>,
+    interaction: Interaction,
+}
+
+impl Owner {
+    fn handle(&self, request: Request) -> Result<Value> {
+        match request {
+            Request::Discover => Ok(self.discovery.clone()),
+            Request::Replay { cursor } => {
+                let session = self.session.lock().unwrap();
+                let turns = session.replay(cursor).ok_or("Cursor beyond the journal")?;
+                let next_cursor = cursor + turns.len();
+                let turns: Vec<_> = turns
+                    .iter()
+                    .map(|turn| json!({"prompt": turn.prompt, "reply": turn.reply}))
+                    .collect();
+                Ok(json!({"cursor": next_cursor, "turns": turns}))
+            }
+            Request::Submit { text } => {
+                let _submission = self
+                    .submission
+                    .try_lock()
+                    .map_err(|_| "Rat owner is busy")?;
+                let mut session = self.session.lock().unwrap();
+                session.submit(&text)?;
+                Ok(json!({"cursor": session.replay(0).unwrap_or_default().len()}))
+            }
+            Request::Events { turn_id, cursor } => {
+                Ok(self.interaction.snapshot(turn_id.as_deref(), cursor)?)
+            }
+            Request::SelectPermission {
+                turn_id,
+                permission_id,
+                option_id,
+            } => {
+                self.interaction
+                    .select(&turn_id, permission_id, &option_id)?;
+                Ok(json!({"queued": true}))
+            }
+            Request::Stop { turn_id } => {
+                self.interaction.stop(&turn_id)?;
+                Ok(json!({"queued": true}))
+            }
         }
     }
 }
@@ -181,27 +234,56 @@ fn serve(directory: &Path, create: Option<Launch>) -> Result<()> {
         AcpAgentConfig::new(launch.agent).args(launch.args),
         launch.cwd,
     );
+    let interaction = agent.interaction();
     let journal = directory.join("journal");
-    let mut session = if is_new {
+    let session = if is_new {
         Session::create(&journal, location.origin(), agent)?
     } else {
         Session::reopen(&journal, location.origin(), agent)?
     };
+    let owner = Arc::new(Owner {
+        discovery: json!({"version":1, "rex":location, "acp_session_id":session.binding().1}),
+        session: Mutex::new(session),
+        submission: Mutex::new(()),
+        interaction,
+    });
+    let clients = Arc::new(AtomicUsize::new(0));
     for connection in listener.incoming() {
         let stream = connection?;
+        if clients.load(Ordering::Relaxed) >= 16 {
+            let _ = stream.set_write_timeout(Some(Duration::from_millis(100)));
+            let _ = serde_json::to_writer(stream, &json!({"error":"Too many Rat clients"}));
+            continue;
+        }
+        let permit = ClientPermit::new(&clients);
+        let owner = owner.clone();
         // A closed presenter or malformed request must not stop the worker.
-        let _ = respond(stream, &mut session, &location);
+        let _ = thread::Builder::new().spawn(move || {
+            let _permit = permit;
+            let _ = respond(stream, &owner);
+        });
     }
     Ok(())
 }
 
-fn respond(
-    mut stream: UnixStream,
-    session: &mut Session<StdioAcp>,
-    location: &Location,
-) -> Result<()> {
+struct ClientPermit(Arc<AtomicUsize>);
+
+impl ClientPermit {
+    fn new(clients: &Arc<AtomicUsize>) -> Self {
+        clients.fetch_add(1, Ordering::Relaxed);
+        Self(clients.clone())
+    }
+}
+
+impl Drop for ClientPermit {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+fn respond(mut stream: UnixStream, owner: &Owner) -> Result<()> {
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
-    let result = read_request(&mut stream).and_then(|request| handle(session, location, request));
+    let result = read_request(&mut stream).and_then(|request| owner.handle(request));
     let reply = match result {
         Ok(result) => json!({"result": result}),
         Err(error) => json!({"error": error.to_string()}),
@@ -234,7 +316,7 @@ fn read_request(stream: &mut UnixStream) -> Result<Request> {
 fn call(directory: &Path, request: &[u8]) -> Result<Value> {
     private_directory(directory, false)?;
     let mut stream = UnixStream::connect(directory.join("sock"))?;
-    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_read_timeout(Some(Duration::from_secs(125)))?;
     stream.set_write_timeout(Some(Duration::from_secs(2)))?;
     stream.write_all(request)?;
     stream.shutdown(Shutdown::Write)?;
