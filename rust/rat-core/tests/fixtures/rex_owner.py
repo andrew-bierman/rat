@@ -37,7 +37,7 @@ def stop(process):
             process.wait(timeout=5)
 
 
-def exercise(root, binary, real):
+def exercise(root, binary, real, mode):
     directory = root / "chat"
     audit = root / "audit"
     env = os.environ.copy()
@@ -48,9 +48,15 @@ def exercise(root, binary, real):
     env.update(REX_SERVER=endpoint, REX_BLOCK="block:fixture")
     launch = [
         binary, str(directory), "create", sys.executable, "-I", "-S",
-        str(Path(__file__).with_name("acp_agent.py")), str(audit), "lifecycle", str(root),
+        str(Path(__file__).with_name("acp_agent.py")), str(audit), mode, str(root),
     ]
     resume = [binary, str(directory), "resume"]
+    elsewhere = root / "elsewhere"
+    elsewhere.mkdir()
+    reopen = (
+        f"session/load:saved-acp-session:{root}"
+        if mode == "lifecycle-load" else "session/resume:saved-acp-session"
+    )
 
     def connect(operation, **fields):
         payload = json.dumps({"op": operation, **fields})
@@ -114,6 +120,7 @@ def exercise(root, binary, real):
                 + shlex.join(launch) + " &\nworker=$!\n"
                 + "while [ ! -f restart ]; do sleep 0.05; done\n"
                 + "kill \"$worker\"; wait \"$worker\"\n"
+                + "cd elsewhere || exit 1\n"
                 + "exec " + shlex.join(resume) + "\n"
             )
             created = json.loads(run(rex + [
@@ -164,9 +171,10 @@ def exercise(root, binary, real):
         assert client("replay", cursor=0) == first
         assert client("replay", cursor=1) == {"cursor": 1, "turns": []}
         assert audit.read_text().splitlines() == [
-            "spawn:lifecycle", "initialize:1", "session/new", "session/prompt:saved-acp-session:one",
+            f"spawn:{mode}", "initialize:1", "session/new", "session/prompt:saved-acp-session:one",
         ]
 
+        saved_journal = (directory / "journal").read_bytes()
         if real:
             (root / "restart").touch()
         else:
@@ -176,11 +184,15 @@ def exercise(root, binary, real):
             run(launch, env=env, cwd=root, ok=False)
             wrong = {**env, "REX_BLOCK": "block:wrong"}
             assert "Rex origin differs" in run(resume, env=wrong, cwd=root, ok=False)
-            assert "session/resume" not in audit.read_text()
-            owner = subprocess.Popen(resume, env=env, cwd=root)
-        until(lambda: "session/resume:saved-acp-session\n" in audit.read_text())
+            assert reopen not in audit.read_text()
+            owner = subprocess.Popen(resume, env=env, cwd=elsewhere)
+        until(lambda: reopen in audit.read_text().splitlines())
         assert until(discover) == live
+        assert (directory / "journal").read_bytes() == saved_journal
+        assert client("events", cursor=0) == {"turn": None}
         assert client("replay", cursor=0) == first
+        assert client("replay", cursor=0) == first
+        assert client("replay", cursor=1) == {"cursor": 1, "turns": []}
         assert client("submit", text="two") == {"cursor": 2}
         assert client("replay", cursor=1) == {
             "cursor": 2, "turns": [{"prompt": "two", "reply": "reply two"}],
@@ -243,8 +255,9 @@ def exercise(root, binary, real):
         assert client("submit", text="after stop") == {"cursor": 5}
         lines = audit.read_text().splitlines()
         assert lines == [
-            "spawn:lifecycle", "initialize:1", "session/new", "session/prompt:saved-acp-session:one",
-            "spawn:lifecycle", "initialize:1", "session/resume:saved-acp-session",
+            f"spawn:{mode}", "initialize:1", "session/new", "session/prompt:saved-acp-session:one",
+            f"spawn:{mode}", "initialize:1", reopen,
+            *(["load-history:replayed"] if mode == "lifecycle-load" else []),
             "session/prompt:saved-acp-session:two",
             "session/prompt:saved-acp-session:permission fixture", "permission:foreign:cancelled",
             "permission:live:selected:allow-fixture",
@@ -261,4 +274,4 @@ def exercise(root, binary, real):
 
 
 with tempfile.TemporaryDirectory(prefix="rr-", dir="/tmp") as temp:
-    exercise(Path(temp).resolve(), sys.argv[1], os.environ.get("RAT_TEST_REAL_REX") == "1")
+    exercise(Path(temp).resolve(), sys.argv[1], os.environ.get("RAT_TEST_REAL_REX") == "1", sys.argv[2])

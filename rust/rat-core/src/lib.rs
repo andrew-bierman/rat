@@ -43,7 +43,7 @@ impl fmt::Display for Failure {
             Self::BindingMismatch => f.write_str("Rex origin differs from the saved binding"),
             Self::UnresolvedTurn => f.write_str("Previous prompt outcome is unknown"),
             Self::ResumeUnavailable => f.write_str("The saved ACP session cannot be restored"),
-            Self::ResumeUnsupported => f.write_str("The agent does not advertise ACP session/resume"),
+            Self::ResumeUnsupported => f.write_str("The agent does not advertise ACP session/resume or session/load"),
             Self::Cancelled => f.write_str("ACP turn cancelled"),
             Self::AgentFailed => f.write_str("ACP agent request failed"),
         }

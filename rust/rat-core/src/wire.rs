@@ -12,8 +12,9 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::{
         schema::{
-            InitializeRequest, NewSessionRequest, PromptRequest, RequestPermissionRequest,
-            ResumeSessionRequest, SessionNotification, StopReason,
+            InitializeRequest, LoadSessionRequest, NewSessionRequest, PromptRequest,
+            RequestPermissionRequest, ResumeSessionRequest, SessionId, SessionNotification,
+            StopReason,
         },
         ConnectionTo,
     },
@@ -33,7 +34,7 @@ const TURN_TIMEOUT: Duration = Duration::from_secs(120);
 
 enum Open {
     New,
-    Resume(String),
+    Restore(String),
 }
 
 struct Prompt {
@@ -126,14 +127,14 @@ impl StdioAcp {
                                 .await
                                 .map(|response| response.session_id)
                                 .map_err(|_| Failure::AgentFailed),
-                            Open::Resume(id)
+                            Open::Restore(id)
                                 if init
                                     .agent_capabilities
                                     .session_capabilities
                                     .resume
                                     .is_some() =>
                             {
-                                let id: agent_client_protocol::v1::schema::SessionId = id.into();
+                                let id: SessionId = id.into();
                                 connection
                                     .send_request(ResumeSessionRequest::new(id.clone(), cwd))
                                     .block_task()
@@ -141,7 +142,18 @@ impl StdioAcp {
                                     .map(|_| id)
                                     .map_err(|_| Failure::ResumeUnavailable)
                             }
-                            Open::Resume(_) => Err(Failure::ResumeUnsupported),
+                            Open::Restore(id) if init.agent_capabilities.load_session => {
+                                let id: SessionId = id.into();
+                                // Load history arrives before the response. With no active prompt,
+                                // the notification handler ignores it and Rat replays its journal.
+                                connection
+                                    .send_request(LoadSessionRequest::new(id.clone(), cwd))
+                                    .block_task()
+                                    .await
+                                    .map(|_| id)
+                                    .map_err(|_| Failure::ResumeUnavailable)
+                            }
+                            Open::Restore(_) => Err(Failure::ResumeUnsupported),
                         };
                         let session = match session {
                             Ok(session) => session,
@@ -210,7 +222,7 @@ impl Acp for StdioAcp {
     }
 
     fn restore_exact(&mut self, session: &str) -> Result<(), Failure> {
-        let restored = self.open(Open::Resume(session.into()))?;
+        let restored = self.open(Open::Restore(session.into()))?;
         if restored != session {
             return Err(Failure::ResumeUnavailable);
         }
