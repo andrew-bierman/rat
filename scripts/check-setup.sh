@@ -3,11 +3,13 @@ set -u
 
 require_pane=0
 legacy_codex=0
+with_acp=0
 for option in "$@"; do
   case $option in
     --in-rex) require_pane=1 ;;
+    --with-acp) with_acp=1 ;;
     --legacy-codex) legacy_codex=1 ;;
-    *) printf 'Usage: %s [--in-rex] [--legacy-codex]\n' "${0##*/}" >&2; exit 2 ;;
+    *) printf 'Usage: %s [--in-rex] [--legacy-codex] [--with-acp]\n' "${0##*/}" >&2; exit 2 ;;
   esac
 done
 
@@ -37,6 +39,18 @@ elif swift_version=$(swift --version 2>/dev/null) &&
   printf 'OK      Swift %s.%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
 else
   missing 'working Swift 5.9 or later'
+fi
+
+if [[ $with_acp -eq 1 ]]; then
+  export RUSTUP_AUTO_INSTALL=0
+  if cargo_version=$(cargo --version 2>/dev/null) &&
+    rust_version=$(rustc --version 2>/dev/null) &&
+    [[ $rust_version =~ ^rustc[[:space:]]([0-9]+)\.([0-9]+) ]] &&
+    (( BASH_REMATCH[1] > 1 || (BASH_REMATCH[1] == 1 && BASH_REMATCH[2] >= 89) )); then
+    printf 'OK      %s and %s\n' "$cargo_version" "$rust_version"
+  else
+    missing 'working Cargo and Rust 1.89 or later for --with-acp'
+  fi
 fi
 
 if [[ $legacy_codex -eq 1 ]]; then
