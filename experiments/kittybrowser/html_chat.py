@@ -16,23 +16,25 @@ from threading import Lock, Thread
 import time
 
 from presenter import MAX_REQUEST, absolute, browser_environment, current_block, output
-from rex_chat import Chat, FAILURES, Owner, offered, owner_block
+from rex_chat import Chat, FAILURES, offered, owner_block
+from rich_chat import MAX_TEXT, RICH_REQUEST, RichOwner, attachments, recorded_project
 
 HERE = Path(__file__).resolve().parent
 ASSETS = {
     "/": ("index.html", "text/html; charset=utf-8"),
     "/app.js": ("app.js", "text/javascript; charset=utf-8"),
     "/style.css": ("style.css", "text/css; charset=utf-8"),
+    "/rich.js": ("rich.js", "text/javascript; charset=utf-8"),
 }
 COMMANDS = {"/state", "/send", "/permission", "/stop"}
 POLICY = (
-    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; "
+    "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; img-src data:; "
     "base-uri 'none'; frame-ancestors 'none'; form-action 'none'"
 )
 
 
 class PanelServer(ThreadingHTTPServer):
-    def __init__(self, chat, bootstrap):
+    def __init__(self, chat, bootstrap, project=None):
         super().__init__(("127.0.0.1", 0), Handler)
         self.host = f"rat-{secrets.token_hex(12)}.localhost:{self.server_port}"
         self.origin = "http://" + self.host
@@ -40,6 +42,9 @@ class PanelServer(ThreadingHTTPServer):
         self.ticket = secrets.token_urlsafe(32)
         self.bootstrap = bootstrap
         self.chat = chat
+        self.project = project
+        self.project_identity = project.stat() if project is not None else None
+        self.capabilities = getattr(getattr(chat, "owner", None), "capabilities", {})
         self.assets = {route: ((HERE / "web" / file).read_bytes(), mime)
                        for route, (file, mime) in ASSETS.items()}
         self.lock = Lock()
@@ -59,33 +64,50 @@ class PanelServer(ThreadingHTTPServer):
         with os.fdopen(fd, "w", encoding="utf-8") as file:
             file.write(doc)
 
-    def snapshot(self):
+    def snapshot(self, cursor, payload):
         chat = self.chat
+        cursor = min(cursor, len(chat.history))
+        turn = chat.turn
+        if turn and turn["id"] == payload.get("live_id") and turn["cursor"] == payload.get("live_cursor"):
+            turn = {**turn, "events": None}
         return {
             "session": chat.owner.binding["acp_session_id"], "revision": self.revision,
-            "history": chat.history, "turn": chat.turn, "pending": chat.pending_text,
+            "history": chat.history[cursor:cursor + 1], "history_from": cursor,
+            "capabilities": self.capabilities, "turn": turn,
+            "pending": chat.pending_text, "pending_files": getattr(chat, "pending_files", 0) if chat.pending_text is not None else 0,
             "blocked": chat.uncertain, "offers": offered(chat.turn), "status": chat.status,
+            "submission": getattr(chat, "submission_result", None),
         }
 
     def update(self, path, payload):
         # HTTP handlers run concurrently, but only one state transition is admitted.
         with self.lock:
             self.chat.poll()
+            cursor = payload.get("history_from", 0)
+            if type(cursor) is not int or cursor < 0:
+                return 400, {"error": "Invalid transcript cursor."}
             if path == "/state":
-                return 200, self.snapshot()
+                return 200, self.snapshot(cursor, payload)
             chat = self.chat
             revision = payload.get("revision")
             if type(revision) is not int or revision != self.revision:
                 return 409, {"error": "The view changed. Check the chat before trying again."}
             if path == "/send":
                 prompt = payload.get("text")
-                if (not isinstance(prompt, str) or not prompt.strip()
-                        or len(json.dumps({"op": "submit", "text": prompt}, ensure_ascii=False).encode()) > MAX_REQUEST):
-                    return 400, {"error": "Enter a prompt within the owner request limit."}
-                if chat.pending_text is not None or chat.uncertain or (chat.turn and chat.turn["active"]):
+                if not isinstance(prompt, str):
+                    return 400, {"error": "Enter a message or attach a file."}
+                try:
+                    files = attachments(payload.get("attachments", []), self.capabilities, self.project, self.project_identity)
+                    fields = {"attachments": files} if files else {}
+                    request = json.dumps({"op": "submit", "text": prompt, **fields}, ensure_ascii=False).encode()
+                    if (not (prompt.strip() or files) or "\0" in prompt or len(prompt.encode()) > MAX_TEXT
+                            or len(request) > (RICH_REQUEST if self.capabilities else MAX_REQUEST)):
+                        raise ValueError("Enter a message or attach files within the owner request limit.")
+                except ValueError as error:
+                    return 400, {"error": str(error)}
+                if not chat.send_prompt(prompt, **fields):
                     return 409, {"error": "The owner is busy or the previous send is unconfirmed."}
-                chat.draft = prompt
-                chat.send()
+                chat.pending_files = len(files)
             else:
                 turn = chat.turn
                 if not turn or not turn["active"] or turn["stopping"] or payload.get("turn") != turn["id"]:
@@ -102,7 +124,7 @@ class PanelServer(ThreadingHTTPServer):
                     return 409, {"error": "That action was already attempted."}
                 chat.control(turn, choice)
             self.revision += 1
-            return 202, self.snapshot()
+            return 202, self.snapshot(cursor, payload)
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -151,10 +173,10 @@ class Handler(BaseHTTPRequestHandler):
             return False
         return cookie is not None and secrets.compare_digest(cookie.value.encode(), self.server.cookie.encode())
 
-    def body(self):
+    def body(self, limit=MAX_REQUEST):
         count = self.header("Content-Length")
-        if (count is None or not count.isascii() or not count.isdecimal() or len(count) > 6
-                or not 0 < int(count) <= MAX_REQUEST or self.headers.get_all("Transfer-Encoding")):
+        if (count is None or not count.isascii() or not count.isdecimal() or len(count) > 7
+                or not 0 < int(count) <= limit or self.headers.get_all("Transfer-Encoding")):
             raise ValueError("Invalid request length.")
         data = self.rfile.read(int(count))
         if len(data) != int(count):
@@ -187,7 +209,7 @@ class Handler(BaseHTTPRequestHandler):
                 or self.header("X-Rat-Panel") != "1"):
             return self.respond(403)
         try:
-            payload = json.loads(self.body())
+            payload = json.loads(self.body(RICH_REQUEST if self.path == "/send" else MAX_REQUEST))
             if not isinstance(payload, dict):
                 raise ValueError("Expected an object.")
         except (OSError, ValueError):
@@ -219,7 +241,8 @@ def launch(args, owner):
     with tempfile.TemporaryDirectory(prefix="rat-html-", dir=args.scratch) as directory:
         view = Path(directory).resolve()
         bootstrap = view / "open.html"
-        with PanelServer(Chat(owner), bootstrap) as server:
+        project = recorded_project(owner) if owner.capabilities.get("resourceLink") is True else None
+        with PanelServer(Chat(owner), bootstrap, project) as server:
             server.write_bootstrap()
             env = browser_environment(view, {"chrome": str(args.chrome)})
             env.update(TMPDIR=str(view), REX_BLOCK=owner.location["block_id"],
@@ -264,7 +287,7 @@ def main():
         if not args.chrome.is_file() or not os.access(args.chrome, os.X_OK):
             raise ValueError("Supply the installed Chrome executable.")
         if args.action == "open":
-            return launch(args, Owner(args.state, location))
+            return launch(args, RichOwner(args.state, location))
         if args.state.exists() or args.state.is_symlink():
             raise ValueError("New requires an unused state directory.")
         if not args.agent or not Path(args.agent[0]).is_absolute():
@@ -273,7 +296,7 @@ def main():
         deadline = time.monotonic() + 10
         while True:
             try:
-                owner = Owner(args.state, location)
+                owner = RichOwner(args.state, location)
             except FAILURES:
                 if time.monotonic() >= deadline:
                     raise ValueError(f"Owner did not become ready. Check Rex block {expected}.") from None

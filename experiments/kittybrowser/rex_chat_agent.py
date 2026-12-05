@@ -5,7 +5,10 @@ import sys
 
 audit = Path(sys.argv[1])
 session = sys.argv[2]
+rich = len(sys.argv) > 3 and sys.argv[3] == "rich"
+canary = sys.argv[4] if rich else ""
 pending = None
+pending_rich = False
 stopping = False
 
 
@@ -18,10 +21,14 @@ def send(message):
     print(json.dumps({"jsonrpc": "2.0", **message}), flush=True)
 
 
-def text(value):
+def content(block):
     send({"method": "session/update", "params": {"sessionId": session, "update": {
-        "sessionUpdate": "agent_message_chunk", "content": {"type": "text", "text": value},
+        "sessionUpdate": "agent_message_chunk", "content": block,
     }}})
+
+
+def text(value):
+    content({"type": "text", "text": value})
 
 
 def done(request_id, reason="end_turn"):
@@ -36,7 +43,10 @@ for line in sys.stdin:
     key = message.get("id")
     if method == "initialize":
         send({"id": key, "result": {
-            "protocolVersion": 1, "agentCapabilities": {"sessionCapabilities": {"resume": {}}},
+            "protocolVersion": 1, "agentCapabilities": {
+                "sessionCapabilities": {"resume": {}},
+                "promptCapabilities": {"image": rich, "embeddedContext": rich},
+            },
         }})
     elif method == "session/new":
         record("new:" + params["cwd"])
@@ -47,8 +57,35 @@ for line in sys.stdin:
         send({"id": key, "result": {}})
     elif method == "session/prompt":
         assert pending is None and params["sessionId"] == session
-        prompt = params["prompt"][0]["text"]
+        blocks = params["prompt"]
+        prompt = next((block["text"] for block in blocks if block["type"] == "text"), "")
         record("prompt:" + prompt)
+        files = [block for block in blocks if block["type"] != "text"]
+        if files:
+            record("attachments:" + ",".join(block["type"] for block in files))
+            text("# Rich fixture\n\n**Verified content**\n\n```text\nfixture code\n```\n\n"
+                 "[unsafe](javascript:alert) <script>raw()</script>")
+            for block in files:
+                if block["type"] == "image":
+                    content(block)
+            content({"type": "resource_link", "name": "Outbound canary", "uri": canary})
+            content({"type": "image", "data": "", "mimeType": "image/png", "uri": canary})
+            send({"method": "session/update", "params": {"sessionId": session, "update": {
+                "sessionUpdate": "tool_call", "toolCallId": "rich-tool", "title": "Fixture inspection",
+                "status": "completed", "content": [{"type": "content",
+                "content": {"type": "text", "text": "Synthetic tool output"}}],
+            }}})
+            if any(block["type"] == "image" for block in files):
+                pending = key
+                pending_rich = True
+                send({"id": "choice", "method": "session/request_permission", "params": {
+                    "sessionId": session, "toolCall": {"toolCallId": "rich-tool", "title": "Review attachment"},
+                    "options": [{"optionId": "allow", "name": "Allow", "kind": "allow_once"},
+                                {"optionId": "reject", "name": "Reject", "kind": "reject_once"}],
+                }})
+            else:
+                done(key)
+            continue
         if prompt in {"approval", "denial", "interrupt"}:
             pending = key
             text("Streaming before permission… ")
@@ -76,8 +113,11 @@ for line in sys.stdin:
         if outcome["outcome"] == "selected":
             choice = outcome["optionId"]
             assert choice in ("allow", "reject") and not stopping
-            record("choice:" + choice)
-            text("Allowed by you." if choice == "allow" else "Rejected by you.")
+            record(("rich-choice:" if pending_rich else "choice:") + choice)
+            if pending_rich:
+                text("Attachment approved." if choice == "allow" else "Attachment rejected.")
+            else:
+                text("Allowed by you." if choice == "allow" else "Rejected by you.")
             done(pending)
         else:
             record("choice:cancelled")
@@ -89,5 +129,6 @@ for line in sys.stdin:
             done(pending, "cancelled")
             stopping = False
         pending = None
+        pending_rich = False
     else:
         raise AssertionError(method)
