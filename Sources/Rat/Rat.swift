@@ -53,6 +53,38 @@ enum Rat {
                                               home: FileManager.default.homeDirectoryForCurrentUser))
     }
 
+    static func ownerConfiguration() -> OwnerClient? {
+        let environment = ProcessInfo.processInfo.environment
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        let rootPath = environment["RAT_OWNER_ROOT"]
+            ?? home.appendingPathComponent("Library/Application Support/Rat/Owners").path
+        guard rootPath.hasPrefix("/"), environment["RAT_REX"]?.hasPrefix("/") != false else { return nil }
+        let root = URL(fileURLWithPath: rootPath)
+        let defaultSocket = home.appendingPathComponent("Library/Application Support/rex/server.sock")
+        var endpoint = URLComponents()
+        endpoint.scheme = "unix"
+        endpoint.host = ""
+        endpoint.path = defaultSocket.path
+        guard let address = environment["RAT_OWNER_REX_ENDPOINT"] ?? endpoint.string else { return nil }
+        return try? OwnerClient(rex: Rex.resolveExecutable(environment: environment, home: home),
+                                endpoint: address, root: root)
+    }
+
+    static func ownerLaunch() -> OwnerLaunch? {
+        let environment = ProcessInfo.processInfo.environment
+        guard let owner = environment["RAT_OWNER_BINARY"],
+              let command = environment["RAT_ACP_COMMAND"],
+              let argv = try? JSONDecoder().decode([String].self, from: Data(command.utf8)),
+              let cwd = environment["RAT_ACP_CWD"] else { return nil }
+        return try? OwnerLaunch(owner: owner, agent: argv, cwd: cwd)
+    }
+
+    static func showRex() {
+        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.superlogical.rex") {
+            NSWorkspace.shared.openApplication(at: app, configuration: .init(), completionHandler: nil)
+        }
+    }
+
     private static func isAncestor(_ pid: Int) -> Bool {
         let ps = URL(fileURLWithPath: "/bin/ps")
         var current = Int(getppid())
@@ -70,10 +102,14 @@ enum Rat {
 @MainActor
 private struct MacApp: App {
     @State private var drafts = ConversationDrafts()
+    @State private var ownerDrafts = ConversationDraftStore<OwnerIdentity>()
+    private let owner = Rat.ownerConfiguration()
+    private let launch = Rat.ownerLaunch()
 
     var body: some Scene {
         Window("Rex Conversations", id: "conversations") {
-            ConversationPicker(registry: Rat.registry(), rex: Rat.configuration(), drafts: drafts)
+            ConversationPicker(registry: Rat.registry(), rex: Rat.configuration(), drafts: drafts,
+                               owner: owner, launch: launch, ownerDrafts: ownerDrafts)
                 .frame(minWidth: 680, minHeight: 420)
         }
         .defaultSize(width: 1032, height: 660)
@@ -97,32 +133,59 @@ private struct MacApp: App {
 
 @MainActor
 private struct ConversationPicker: View {
+    private enum Selection: Hashable {
+        case codex(RatCore.Binding)
+        case owner(OwnerIdentity)
+    }
+
     let registry: Registry
     let rex: Rex
     let drafts: ConversationDrafts
+    let owner: OwnerClient?
+    let launch: OwnerLaunch?
+    let ownerDrafts: ConversationDraftStore<OwnerIdentity>
     @Environment(\.openWindow) private var openWindow
     @State private var bindings: [RatCore.Binding] = []
+    @State private var owners: [OwnerIdentity] = []
     @State private var status: String?
+    @State private var creating = false
+    @State private var selection: Selection?
 
-    @State private var selection: RatCore.Binding?
+    private var rows: [ConversationRow<Selection>] {
+        var identities = owners
+        if case .owner(let selected) = selection, !identities.contains(selected) {
+            identities.append(selected)
+        }
+        return identities.map { identity in
+            ConversationRow(id: .owner(identity), title: "ACP Conversation",
+                            subtitle: "\(identity.name) · \(identity.acpSessionID)")
+        } + bindings.map { binding in
+            ConversationRow(id: .codex(binding), title: "Codex",
+                            subtitle: "\(binding.session) · \(binding.pane)")
+        }
+    }
 
     var body: some View {
-        ConversationSplit(rows: bindings.map { binding in
-            ConversationRow(
-                id: binding,
-                title: "Codex",
-                subtitle: "\(binding.session) · \(binding.pane)"
-            )
-        }, selection: $selection, status: status) {
-            if let selection {
-                ConversationView(
-                    conversation: Conversation(binding: selection, registry: registry, rex: rex),
-                    drafts: drafts
-                )
-                .id(selection)
-            } else {
+        ConversationSplit(rows: rows, selection: $selection, status: creating ? "Starting in Rex…" : status) {
+            switch selection {
+            case .codex(let binding):
+                ConversationView(conversation: Conversation(binding: binding, registry: registry, rex: rex),
+                                 drafts: drafts)
+                    .id(binding)
+            case .owner(let identity):
+                if let owner {
+                    OwnerConversationView(client: owner, identity: identity, drafts: ownerDrafts)
+                        .id(identity)
+                }
+            case nil:
                 ContentUnavailableView("Select a Conversation", systemImage: "bubble.left.and.bubble.right")
             }
+        }
+        .toolbar {
+            Button("New Conversation", systemImage: "square.and.pencil", action: create)
+                .disabled(creating)
+                .help("Start an ACP conversation in Rex")
+                .keyboardShortcut("n", modifiers: .command)
         }
         .task {
             while !Task.isCancelled {
@@ -130,6 +193,15 @@ private struct ConversationPicker: View {
                 guard !Task.isCancelled else { return }
                 bindings = available
                 try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        .task {
+            guard let owner else { return }
+            while !Task.isCancelled {
+                if let found = try? await owner.discover(), !Task.isCancelled {
+                    owners = found
+                }
+                try? await Task.sleep(for: .seconds(3))
             }
         }
         .handlesExternalEvents(preferring: ["pane"], allowing: ["pane"])
@@ -145,6 +217,26 @@ private struct ConversationPicker: View {
                 case .failure:
                     status = "No bound Codex conversation for this Rex pane."
                 }
+            }
+        }
+    }
+
+    private func create() {
+        guard !creating else { return }
+        guard let owner, let launch else {
+            status = "Configure an ACP command to start a conversation in Rex."
+            return
+        }
+        creating = true
+        status = nil
+        Task {
+            defer { creating = false }
+            do {
+                let identity = try await owner.create(launch)
+                if !owners.contains(identity) { owners.append(identity) }
+                selection = .owner(identity)
+            } catch {
+                status = error.localizedDescription
             }
         }
     }
@@ -168,6 +260,7 @@ private struct ConversationView: View {
             ),
             status: status,
             sending: drafts.isSending(for: binding),
+            assistantName: "Codex",
             send: send
         )
         .navigationTitle("Codex")
@@ -185,9 +278,7 @@ private struct ConversationView: View {
                     let result = await Task.detached { Result { try conversation.focusTerminal() } }.value
                     switch result {
                     case .success:
-                        if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.superlogical.rex") {
-                            NSWorkspace.shared.openApplication(at: app, configuration: .init(), completionHandler: nil)
-                        }
+                        Rat.showRex()
                     case .failure(let error):
                         status = error.localizedDescription
                     }
