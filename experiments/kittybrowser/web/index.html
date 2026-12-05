@@ -4,6 +4,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Rat · Rex chat</title>
 <link rel="stylesheet" href="/style.css">
+<script src="/rich.js" defer></script>
 <script src="/app.js" defer></script>
 <header><h1>Rat</h1><span id="session">Connecting to Rex…</span></header>
 <main id="transcript" aria-label="Conversation" aria-live="polite"></main>
@@ -18,5 +19,17 @@
       <button id="stop" type="button" hidden>Stop</button>
     </div>
   </form>
+  <div id="attachment-controls" hidden>
+    <div id="reference-controls" hidden>
+      <label for="reference">Project file path</label>
+      <input id="reference" type="text" placeholder="docs/notes.md" maxlength="4000">
+      <button id="stage-reference" type="button">Reference file</button>
+    </div>
+    <button id="attach-text" type="button" hidden>Embed text file</button>
+    <button id="attach-image" type="button" hidden>Attach image</button>
+    <input id="text-picker" type="file" accept=".txt,.md,.csv,.json,.log" hidden>
+    <input id="image-picker" type="file" accept="image/png,image/jpeg" hidden>
+    <ul id="attachments" aria-label="Staged attachments"></ul>
+  </div>
 </footer>
 </html>

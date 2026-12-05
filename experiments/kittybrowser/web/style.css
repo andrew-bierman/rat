@@ -22,3 +22,14 @@ input { background: #1a2332; color: inherit; flex: 1; min-width: 0; }
 button { background: #a9d2fd; border-color: #a9d2fd; color: #142033; }
 button:disabled { opacity: .5; }
 :focus-visible { outline: 2px solid #f4d890; outline-offset: 2px; }
+article img { display: block; max-width: 100%; max-height: min(210px, 48dvh); object-fit: contain; margin-top: 6px; }
+article pre { padding: 8px; background: #1e2939; border-radius: 6px; overflow: auto; white-space: pre-wrap; }
+article h3,article h4,article h5,article h6,article ul { margin: 6px 0; }
+article p + p { margin-top: 5px; }
+.resource-link { color: #bdd8f5; }
+#attachment-controls { margin-top: 6px; }
+#reference-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 5px; margin-bottom: 5px; }
+#reference-controls[hidden] { display: none; }
+#attachment-controls button,#reference-controls input { font-size: 12px; padding: 3px 6px; }
+#attachments { padding: 0; margin: 4px 0; list-style: none; }
+#attachments li { display: flex; align-items: center; gap: 8px; overflow-wrap: anywhere; }

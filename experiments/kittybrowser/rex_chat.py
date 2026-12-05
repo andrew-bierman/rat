@@ -25,6 +25,8 @@ PERMISSION_LABELS = {
 
 
 class Owner:
+    request_limit = MAX_REQUEST
+
     def __init__(self, state, location):
         self.config = {"state": str(state.resolve(strict=True))}
         self.location = location
@@ -32,7 +34,7 @@ class Owner:
 
     def call(self, operation, **fields):
         request = json.dumps({"op": operation, **fields}, ensure_ascii=False).encode("utf-8")
-        if len(request) > MAX_REQUEST:
+        if len(request) > self.request_limit:
             raise ValueError("Prompt exceeds the owner request limit.")
         with owner_connection(self.config["state"], self.instance) as (stream, _):
             stream.sendall(request)
@@ -90,6 +92,7 @@ class Chat:
         self.draft = ""
         self.status = "Ready"
         self.pending_text = None
+        self.submission_result = None
         self.uncertain = False
         self.replay_needed = True
         self.results = Queue(maxsize=1)
@@ -118,10 +121,19 @@ class Chat:
                 self.pending_text = None
                 self.replay_needed = True
                 if isinstance(outcome.get("result"), dict) and type(outcome["result"].get("cursor")) is int:
+                    self.submission_result = "complete"
                     self.status = "Turn complete"
                 elif outcome.get("error") == "ACP turn cancelled":
+                    self.submission_result = "stopped"
                     self.status = "Stopped"
+                elif outcome.get("error") in (
+                    "Invalid ACP attachment", "Invalid ACP prompt",
+                    "Agent does not support embedded file context", "Agent does not support prompt images",
+                ):
+                    self.submission_result = "rejected"
+                    self.status = "Owner rejected the attachment or message before sending."
                 else:
+                    self.submission_result = "uncertain"
                     self.uncertain = True
                     self.status = "Send unconfirmed. Check replay before reopening to send."
         if self.replay_needed and self.pending_text is None and not (self.turn and self.turn["active"]):
@@ -131,24 +143,29 @@ class Chat:
                 raise ValueError("Invalid replay cursor.")
             self.history.extend(turns)
             self.cursor = replay["cursor"]
-            self.replay_needed = False
+            self.replay_needed = bool(replay.get("more"))
 
     def send(self):
-        if self.pending_text is not None or self.uncertain or (self.turn and self.turn["active"]) or not self.draft.strip():
-            return
-        text, self.draft = self.draft, ""
+        if self.draft.strip() and self.send_prompt(self.draft):
+            self.draft = ""
+
+    def send_prompt(self, text, **fields):
+        if self.pending_text is not None or self.uncertain or (self.turn and self.turn["active"]):
+            return False
         self.pending_text = text
+        self.submission_result = None
         self.scroll = 0
         self.status = "Sending…"
 
         def submit():
             try:
-                result = self.owner.mutate("submit", text=text)
+                result = self.owner.mutate("submit", text=text, **fields)
             except FAILURES:
                 result = {}
             self.results.put(result)
 
         Thread(target=submit, daemon=True).start()
+        return True
 
     def control(self, shown_turn, choice=None):
         if not shown_turn:

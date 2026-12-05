@@ -68,3 +68,34 @@ The test uses a Unix-only disposable Rex server, temporary HOME and work
 directories, and a deterministic ACP fixture. It sends real pane keystrokes
 to the isolated browser. To save PNGs from the scoped KittyBrowser control
 socket, set `RAT_TEST_HTML_MEDIA` to an existing directory.
+
+## Markdown and attachments
+
+When the shared owner advertises rich ACP capabilities, its HTML pane offers
+the corresponding attachment buttons. Start New from the intended project directory. Open retains that directory
+from the existing owner, including when the presenter reopens elsewhere.
+
+- **Reference file** shares the selected project-relative path and size with the
+  agent. It supports regular text and PDF files up to 16 MiB. Rat checks
+  metadata only. Absolute paths, traversal, symlinks and multiply linked files are refused. This
+  checks metadata when you send. A reference is still a path, and its contents
+  can change before an agent reads it. Use Embed for an immutable byte snapshot.
+- **Embed text file** uses the browser picker to share valid UTF-8 from text,
+  Markdown, CSV, JSON or log files up to 64 KiB. The owner receives a virtual
+  URI with the selected basename. This does not disclose the browser's local
+  source path.
+- **Attach image** uses the picker for PNG or JPEG up to 1 MiB and 4,096 pixels
+  per side. File bytes are sent only when you press **Send**. The shared owner
+  validates the attachment again. A prompt can contain eight attachments and
+  must fit in the owner's 2 MiB request envelope.
+
+The transcript renders headings, lists, bold text, inline code and fenced code
+using HTML elements. Raw HTML and link targets appear as text. The pane shows
+bounded inline PNG/JPEG bytes, embedded text, tool output and resource metadata
+from live events and durable replay. Provider URIs stay inert. The pane neither
+opens a local file from an output link nor fetches remote media. Audio and
+binary output bodies are outside this view.
+
+Set `RAT_TEST_RICH=1` with a rich-capable owner binary to exercise the synthetic
+attachment picker, permission flow and rich replay in disposable Rex. Text-only
+owners continue to show the original composer.
