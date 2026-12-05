@@ -26,6 +26,7 @@ pub enum Failure {
     Storage(io::Error),
     InvalidJournal,
     InvalidField,
+    InvalidAttachment(&'static str),
     BindingMismatch,
     UnresolvedTurn,
     ResumeUnavailable,
@@ -40,6 +41,7 @@ impl fmt::Display for Failure {
             Self::Storage(error) => write!(f, "Journal access failed: {error}"),
             Self::InvalidJournal => f.write_str("Invalid Rat journal"),
             Self::InvalidField => f.write_str("Empty identifier or unsupported NUL byte"),
+            Self::InvalidAttachment(message) => f.write_str(message),
             Self::BindingMismatch => f.write_str("Rex origin differs from the saved binding"),
             Self::UnresolvedTurn => f.write_str("Previous prompt outcome is unknown"),
             Self::ResumeUnavailable => f.write_str("The saved ACP session cannot be restored"),
@@ -75,6 +77,7 @@ impl RexOrigin {
 pub struct Turn {
     pub prompt: String,
     pub reply: String,
+    pub rich: Option<String>,
 }
 
 /// One owner per journal on a local Mac or Linux filesystem.
@@ -121,31 +124,36 @@ impl<A: Acp> Session<A> {
     pub fn reopen(path: &Path, origin: RexOrigin, mut agent: A) -> Result<Self, Failure> {
         let mut journal = OpenOptions::new().read(true).append(true).open(path)?;
         journal.try_lock().map_err(io::Error::from)?;
-        let mut bytes = String::new();
-        journal.read_to_string(&mut bytes)?;
+        let mut bytes = Vec::new();
+        journal.read_to_end(&mut bytes)?;
         let mut fields = bytes
-            .strip_suffix('\0')
+            .strip_suffix(&[0])
             .ok_or(Failure::InvalidJournal)?
-            .split('\0');
-        if fields.next() != Some(FORMAT) {
+            .split(|byte| *byte == 0);
+        if fields.next() != Some(FORMAT.as_bytes()) {
             return Err(Failure::InvalidJournal);
         }
         for expected in origin.fields() {
-            if expected.is_empty() || fields.next() != Some(expected) {
+            if expected.is_empty() || fields.next() != Some(expected.as_bytes()) {
                 return Err(Failure::BindingMismatch);
             }
         }
-        let acp_id = fields
+        let acp_id = journal_text(fields
             .next()
             .filter(|id| !id.is_empty())
-            .ok_or(Failure::InvalidJournal)?
-            .to_owned();
+            .ok_or(Failure::InvalidJournal)?)?.to_owned();
         let mut turns = Vec::new();
         while let Some(prompt) = fields.next() {
             let reply = fields.next().ok_or(Failure::UnresolvedTurn)?;
+            // 0xff cannot occur in a legacy UTF-8 reply. A rich reply remains
+            // one NUL-delimited field, so a partial write cannot commit its text alone.
+            let mut parts = reply.splitn(2, |byte| *byte == 0xff);
+            let reply = parts.next().unwrap_or_default();
+            let rich = parts.next().map(journal_text).transpose()?.map(str::to_owned);
             turns.push(Turn {
-                prompt: prompt.to_owned(),
-                reply: reply.to_owned(),
+                prompt: journal_text(prompt)?.to_owned(),
+                reply: journal_text(reply)?.to_owned(),
+                rich,
             });
         }
         agent.restore_exact(&acp_id)?;
@@ -159,6 +167,10 @@ impl<A: Acp> Session<A> {
         })
     }
 
+    pub fn agent(&self) -> &A {
+        &self.agent
+    }
+
     pub fn binding(&self) -> (&RexOrigin, &str) {
         (&self.origin, &self.acp_id)
     }
@@ -169,6 +181,14 @@ impl<A: Acp> Session<A> {
 
     /// An interrupted or failed submission leaves a durable pending prompt.
     pub fn submit(&mut self, prompt: &str) -> Result<(), Failure> {
+        self.submit_with(prompt, |agent, id| agent.prompt(id, prompt).map(|reply| (reply, None)))
+    }
+
+    pub fn submit_with(
+        &mut self,
+        prompt: &str,
+        send: impl FnOnce(&mut A, &str) -> Result<(PromptReply, Option<String>), Failure>,
+    ) -> Result<(), Failure> {
         if self.unresolved {
             return Err(Failure::UnresolvedTurn);
         }
@@ -177,11 +197,22 @@ impl<A: Acp> Session<A> {
         }
         self.unresolved = true;
         append(&mut self.journal, &[prompt])?;
-        let reply = self.agent.prompt(&self.acp_id, prompt)?;
-        append(&mut self.journal, &[&reply.text])?;
+        let (reply, rich) = send(&mut self.agent, &self.acp_id)?;
+        if reply.text.contains('\0') || rich.as_ref().is_some_and(|value| value.contains('\0')) {
+            return Err(Failure::InvalidField);
+        }
+        let mut record = reply.text.as_bytes().to_vec();
+        if let Some(value) = &rich {
+            record.push(0xff);
+            record.extend_from_slice(value.as_bytes());
+        }
+        record.push(0);
+        self.journal.write_all(&record)?;
+        self.journal.sync_data()?;
         self.turns.push(Turn {
             prompt: prompt.to_owned(),
             reply: reply.text,
+            rich,
         });
         self.unresolved = false;
         if reply.cancelled {
@@ -190,6 +221,10 @@ impl<A: Acp> Session<A> {
             Ok(())
         }
     }
+}
+
+fn journal_text(bytes: &[u8]) -> Result<&str, Failure> {
+    std::str::from_utf8(bytes).map_err(|_| Failure::InvalidJournal)
 }
 
 fn append(file: &mut File, fields: &[&str]) -> Result<(), Failure> {

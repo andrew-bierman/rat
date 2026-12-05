@@ -167,6 +167,38 @@ final class OwnerTests: XCTestCase {
         permission:live:cancelled
 
         """)
+
+        let richAudit = root.appendingPathComponent("rich-audit")
+        let richLaunch = try OwnerLaunch(owner: binary, agent: [python, "-I", "-S", fixture.path,
+                                                               richAudit.path, "rich-both", cwd], cwd: cwd)
+        let rich = try await client.create(richLaunch)
+        let capabilities = try await client.promptCapabilities(for: rich)
+        XCTAssertEqual(capabilities?.image, true)
+        XCTAssertEqual(capabilities?.embeddedContext, true)
+        XCTAssertEqual(capabilities?.resourceLink, true)
+        XCTAssertEqual(capabilities?.audio, false)
+        _ = try await client.submit("Prepare fixture files", to: rich)
+        let seed = try await client.replay(rich, cursor: 0)
+        let seedImage = try XCTUnwrap(seed.turns.last?.content?.first(where: { $0.content?.type == "image" })?.content)
+        let png = try XCTUnwrap(Data(base64Encoded: try XCTUnwrap(seedImage.data)))
+        let imageURL = root.appendingPathComponent("chosen image.png")
+        let textURL = root.appendingPathComponent("chosen note.md")
+        try png.write(to: imageURL)
+        try Data("A selected **Markdown** file".utf8).write(to: textURL)
+        let selected = try [
+            OwnerAttachmentFile.load(textURL, mode: .reference),
+            OwnerAttachmentFile.load(textURL, mode: .context),
+            OwnerAttachmentFile.load(imageURL, mode: .image),
+        ]
+        let richCursor = try await client.submit("", attachments: selected, to: rich)
+        XCTAssertEqual(richCursor, 2)
+        let restored = try await presenter.replay(rich, cursor: 0)
+        XCTAssertEqual(restored.cursor, 2)
+        XCTAssertEqual(restored.turns[2].content?.compactMap { $0.content?.type }, ["resource_link", "resource", "image"])
+        XCTAssertEqual(restored.turns[2].content?[1].content?.resource?.text, "A selected **Markdown** file")
+        XCTAssertEqual(restored.turns[2].content?[2].content?.data, seedImage.data)
+        XCTAssertEqual(restored.turns[3].content?.compactMap { $0.content?.type },
+                       ["text", "text", "image", "resource_link", "resource", "text"])
     }
 
     private func waitForPermission(_ client: OwnerClient, _ identity: OwnerIdentity) async throws -> OwnerTurnPage {

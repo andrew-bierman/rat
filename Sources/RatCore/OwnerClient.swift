@@ -26,6 +26,7 @@ public struct OwnerIdentity: Hashable, Sendable {
 public struct OwnerReplay: Sendable {
     public let cursor: Int
     public let turns: [Turn]
+    public let capabilities: OwnerPromptCapabilities?
 }
 
 public struct OwnerLaunch: Sendable {
@@ -50,6 +51,7 @@ public struct OwnerLaunch: Sendable {
 public enum OwnerError: LocalizedError {
     case configuration, unavailable, mismatch, invalidReply, rejected, invalidPrompt
     case cancelled, expiredTurn, interactionsUnavailable
+    case invalidAttachment, promptImagesUnavailable, embeddedContextUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -61,7 +63,10 @@ public enum OwnerError: LocalizedError {
         case .cancelled: return "Stopped."
         case .expiredTurn: return "The live turn has changed."
         case .interactionsUnavailable: return "Live controls are unavailable. Continue in the original Rex pane."
-        case .invalidPrompt: return "Enter a nonempty message that fits in a 64 KB request."
+        case .invalidPrompt: return "Enter a message or add an attachment. The total request must fit the owner’s size limit."
+        case .invalidAttachment: return "The owner rejected the attachment format, size, or path."
+        case .promptImagesUnavailable: return "The agent does not support prompt images."
+        case .embeddedContextUnavailable: return "The agent does not support embedded file context."
         }
     }
 }
@@ -114,7 +119,7 @@ public struct OwnerClient: Sendable {
             guard blocks.count == 1 else { throw OwnerError.invalidReply }
             for _ in 0..<40 {
                 if let socket = try? OwnerSocket(directory: directory) {
-                    let identity = try identify(name, socket: socket, host: host)
+                    let identity = try identify(name, socket: socket, host: host).identity
                     guard identity.location.sessionID == created.sessionId,
                           identity.location.blockID == blocks[0] else { throw OwnerError.mismatch }
                     try verifyBlock(identity.location)
@@ -129,28 +134,49 @@ public struct OwnerClient: Sendable {
     public func replay(_ identity: OwnerIdentity, cursor: Int) async throws -> OwnerReplay {
         try await Self.performBlocking {
             guard cursor >= 0 else { throw OwnerError.invalidReply }
-            let socket = try verifiedSocket(identity)
-            let page: Page = try socket.request(Request(op: "replay", cursor: cursor))
-            guard page.cursor >= cursor, page.cursor - cursor == page.turns.count,
-                  page.cursor <= Int.max / 2 else { throw OwnerError.invalidReply }
-            let turns = page.turns.enumerated().flatMap { index, turn in
-                let id = 2 * (cursor + index)
-                return [Turn(id: id, role: "user", text: turn.prompt),
-                        Turn(id: id + 1, role: "assistant", text: turn.reply)]
+            let owner = try verifiedOwner(identity)
+            let supportsRich = owner.capabilities != nil
+            var next = cursor
+            var turns: [Turn] = []
+            while true {
+                let page: Page = try owner.socket.request(Request(op: "replay", cursor: next,
+                                                                  rich: supportsRich ? true : nil,
+                                                                  limit: supportsRich ? 24 : nil))
+                guard page.cursor >= next, page.cursor - next == page.turns.count,
+                      page.cursor <= Int.max / 2,
+                      page.more != true || page.cursor > next else { throw OwnerError.invalidReply }
+                for (index, turn) in page.turns.enumerated() {
+                    let id = 2 * (next + index)
+                    let prompt = turn.content?.prompt.map { OwnerContentEntry(source: "prompt", content: $0) }
+                    turns.append(Turn(id: id, role: "user", text: turn.prompt, content: prompt))
+                    turns.append(Turn(id: id + 1, role: "assistant", text: turn.reply, content: turn.content?.reply))
+                }
+                next = page.cursor
+                if page.more != true {
+                    return OwnerReplay(cursor: next, turns: turns, capabilities: owner.capabilities)
+                }
             }
-            return OwnerReplay(cursor: page.cursor, turns: turns)
         }
     }
 
-    public func submit(_ text: String, to identity: OwnerIdentity) async throws -> Int {
+    public func promptCapabilities(for identity: OwnerIdentity) async throws -> OwnerPromptCapabilities? {
         try await Self.performBlocking {
-            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
+            try verifiedOwner(identity).capabilities
+        }
+    }
+
+    public func submit(_ text: String, attachments: [OwnerAttachment] = [], to identity: OwnerIdentity) async throws -> Int {
+        try await Self.performBlocking {
+            guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty else {
                 throw OwnerError.invalidPrompt
             }
-            let request = Request(op: "submit", text: text)
-            let data = try JSONEncoder().encode(request)
-            guard data.count <= 64 * 1024 else { throw OwnerError.invalidPrompt }
-            let socket = try verifiedSocket(identity)
+            let request = Request(op: "submit", text: text, attachments: attachments.isEmpty ? nil : attachments)
+            let encoder = JSONEncoder()
+            encoder.outputFormatting = [.withoutEscapingSlashes]
+            let data = try encoder.encode(request)
+            let limit = attachments.isEmpty ? 64 * 1024 : 2 * 1024 * 1024
+            guard data.count <= limit else { throw OwnerError.invalidPrompt }
+            let socket = try verifiedOwner(identity).socket
             // Rust gives the prompt 120 seconds and acknowledges after the journal write.
             let receipt: Receipt = try socket.exchange(data, replySeconds: 125)
             guard receipt.cursor > 0 else { throw OwnerError.invalidReply }
@@ -160,7 +186,7 @@ public struct OwnerClient: Sendable {
 
     public func events(_ identity: OwnerIdentity, turnID: String? = nil, cursor: Int = 0) async throws -> OwnerTurnPage? {
         try await Self.performBlocking {
-            let socket = try verifiedSocket(identity)
+            let socket = try verifiedOwner(identity).socket
             let request = Request(op: "events", cursor: cursor, turnID: turnID)
             let reply: Events
             do {
@@ -186,7 +212,7 @@ public struct OwnerClient: Sendable {
 
     private func queue(_ request: Request, for identity: OwnerIdentity) async throws {
         try await Self.performBlocking {
-            let ack: Queued = try verifiedSocket(identity).request(request)
+            let ack: Queued = try verifiedOwner(identity).socket.request(request)
             guard ack.queued else { throw OwnerError.invalidReply }
         }
     }
@@ -202,7 +228,7 @@ public struct OwnerClient: Sendable {
 
     public func focus(_ identity: OwnerIdentity) async throws {
         try await Task.detached(priority: .userInitiated) {
-            _ = try verifiedSocket(identity)
+            _ = try verifiedOwner(identity).socket
             _ = try rexCommand(["focus", "-s", identity.location.sessionID, identity.location.blockID])
         }.value
     }
@@ -226,7 +252,7 @@ public struct OwnerClient: Sendable {
         _ = try rexCommand(["block", "inspect", "-s", location.sessionID, location.blockID, "--json"])
     }
 
-    private func verifiedSocket(_ identity: OwnerIdentity) throws -> OwnerSocket {
+    private func verifiedOwner(_ identity: OwnerIdentity) throws -> ResolvedOwner {
         let host = try verifiedHost()
         guard host == identity.location.hostID, endpoint == identity.location.endpoint else {
             throw OwnerError.mismatch
@@ -234,23 +260,30 @@ public struct OwnerClient: Sendable {
         guard identity.directory == (try ownerDirectory(identity.name)) else { throw OwnerError.mismatch }
         let resolved = try resolve(identity.name, host: host)
         guard resolved.identity == identity else { throw OwnerError.mismatch }
-        return resolved.socket
+        return resolved
     }
 
-    private func resolve(_ name: String, host: String) throws -> (identity: OwnerIdentity, socket: OwnerSocket) {
+    private struct ResolvedOwner {
+        let identity: OwnerIdentity
+        let socket: OwnerSocket
+        let capabilities: OwnerPromptCapabilities?
+    }
+
+    private func resolve(_ name: String, host: String) throws -> ResolvedOwner {
         let socket = try OwnerSocket(directory: ownerDirectory(name))
-        let identity = try identify(name, socket: socket, host: host)
-        try verifyBlock(identity.location)
-        return (identity, socket)
+        let owner = try identify(name, socket: socket, host: host)
+        try verifyBlock(owner.identity.location)
+        return owner
     }
 
-    private func identify(_ name: String, socket: OwnerSocket, host: String) throws -> OwnerIdentity {
+    private func identify(_ name: String, socket: OwnerSocket, host: String) throws -> ResolvedOwner {
         let live: Discovery = try socket.request(Request(op: "discover"))
         guard live.version == 1, live.rex.endpoint == endpoint, live.rex.hostID == host,
               Self.isID(live.rex.sessionID, prefix: "session:"), Self.isID(live.rex.blockID, prefix: "block:"),
               !live.acpSessionID.isEmpty else { throw OwnerError.mismatch }
-        return OwnerIdentity(directory: root.appendingPathComponent(name).path,
-                             location: live.rex, acpSessionID: live.acpSessionID)
+        let identity = OwnerIdentity(directory: root.appendingPathComponent(name).path,
+                                     location: live.rex, acpSessionID: live.acpSessionID)
+        return ResolvedOwner(identity: identity, socket: socket, capabilities: live.capabilities)
     }
 
     private static func isID(_ id: String, prefix: String) -> Bool {
@@ -298,19 +331,27 @@ public struct OwnerClient: Sendable {
         let version: Int
         let rex: OwnerLocation
         let acpSessionID: String
+        let capabilities: OwnerPromptCapabilities?
 
-        enum CodingKeys: String, CodingKey { case version, rex; case acpSessionID = "acp_session_id" }
+        enum CodingKeys: String, CodingKey {
+            case version, rex
+            case acpSessionID = "acp_session_id"
+            case capabilities = "prompt_capabilities"
+        }
     }
     private struct Request: Encodable {
         let op: String
         var cursor: Int? = nil
         var text: String? = nil
+        var attachments: [OwnerAttachment]? = nil
+        var rich: Bool? = nil
+        var limit: Int? = nil
         var turnID: String? = nil
         var permissionID: UInt64? = nil
         var optionID: String? = nil
 
         enum CodingKeys: String, CodingKey {
-            case op, cursor, text
+            case op, cursor, text, attachments, rich, limit
             case turnID = "turn_id"
             case permissionID = "permission_id"
             case optionID = "option_id"
@@ -320,9 +361,18 @@ public struct OwnerClient: Sendable {
     private struct Queued: Decodable { let queued: Bool }
     private struct Receipt: Decodable { let cursor: Int }
     private struct Page: Decodable {
-        struct Pair: Decodable { let prompt: String; let reply: String }
+        struct Pair: Decodable {
+            struct Content: Decodable {
+                let prompt: [OwnerContent]
+                let reply: [OwnerContentEntry]
+            }
+            let prompt: String
+            let reply: String
+            let content: Content?
+        }
         let cursor: Int
         let turns: [Pair]
+        let more: Bool?
     }
 }
 #endif

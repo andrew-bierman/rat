@@ -19,11 +19,12 @@ public struct OwnerTurnPage: Decodable, Sendable {
 
     enum Event: Decodable, Sendable {
         case text(String)
+        case rich(OwnerContentEntry)
         case tool(id: String, title: String?, status: String?)
         case unknown
 
         private enum Keys: String, CodingKey {
-            case kind, text, title, status
+            case kind, text, title, status, block
             case toolID = "tool_call_id"
         }
 
@@ -32,6 +33,8 @@ public struct OwnerTurnPage: Decodable, Sendable {
             switch try values.decode(String.self, forKey: .kind) {
             case "assistant_text":
                 self = .text(try values.decode(String.self, forKey: .text))
+            case "rich_content":
+                self = .rich(try values.decode(OwnerContentEntry.self, forKey: .block))
             case "tool_call", "tool_call_update":
                 self = .tool(id: try values.decode(String.self, forKey: .toolID),
                              title: try values.decodeIfPresent(String.self, forKey: .title),
@@ -78,28 +81,35 @@ public struct OwnerLiveTurn: Sendable {
 
     public private(set) var page: OwnerTurnPage?
     public private(set) var text = ""
+    private var content: [OwnerContentEntry] = []
     public private(set) var tools: [Tool] = []
     public private(set) var truncated = false
+    public private(set) var updatesDropped = false
 
     public init() {}
 
     public mutating func apply(_ next: OwnerTurnPage?) {
         if next?.id != page?.id || next?.dropped == true {
             text = ""
+            content = []
             tools = []
-            truncated = next?.dropped == true
+            updatesDropped = next?.dropped == true
+            truncated = updatesDropped
         }
         page = next
         guard let next else { return }
         for event in next.events {
             switch event {
             case .text(let chunk):
+                content.append(.text(chunk))
                 text += chunk
                 if text.utf8.count > 32 * 1024 {
                     let tail = text.utf8.suffix(32 * 1024).drop(while: { $0 & 0xc0 == 0x80 })
                     text = String(decoding: tail, as: UTF8.self)
                     truncated = true
                 }
+            case .rich(let entry):
+                content.append(entry)
             case .tool(let id, let title, let status):
                 if let index = tools.firstIndex(where: { $0.id == id }) {
                     if let title { tools[index].title = title }
@@ -115,8 +125,8 @@ public struct OwnerLiveTurn: Sendable {
     }
 
     public var streamingMessage: Turn? {
-        guard !text.isEmpty else { return nil }
-        return Turn(id: Int.max, role: "assistant", text: text)
+        guard !content.isEmpty else { return nil }
+        return Turn(id: Int.max, role: "assistant", text: text, content: content)
     }
 }
 #endif

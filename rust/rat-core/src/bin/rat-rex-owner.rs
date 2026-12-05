@@ -23,14 +23,15 @@ use std::{
 
 use agent_client_protocol::AcpAgentConfig;
 use rat_core::{
-    wire::{Interaction, StdioAcp},
+    wire::{Attachment, Interaction, StdioAcp, MAX_RICH_REQUEST},
     RexOrigin, Session,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 type Result<T> = std::result::Result<T, Box<dyn Error>>;
-const MAX_REQUEST: usize = 64 * 1024;
+const MAX_REQUEST: usize = MAX_RICH_REQUEST;
+const REPLAY_PAGE_BYTES: usize = 12 * 1024 * 1024;
 const USAGE: &str =
     "rat-rex-owner DIRECTORY create ABSOLUTE_AGENT [ARGS...] | resume | discover | focus | request";
 
@@ -99,9 +100,14 @@ enum Request {
     Discover,
     Replay {
         cursor: usize,
+        #[serde(default)]
+        rich: bool,
+        limit: Option<usize>,
     },
     Submit {
         text: String,
+        #[serde(default)]
+        attachments: Vec<Attachment>,
     },
     Events {
         turn_id: Option<String>,
@@ -128,23 +134,65 @@ impl Owner {
     fn handle(&self, request: Request) -> Result<Value> {
         match request {
             Request::Discover => Ok(self.discovery.clone()),
-            Request::Replay { cursor } => {
+            Request::Replay {
+                cursor,
+                rich,
+                limit,
+            } => {
                 let session = self.session.lock().unwrap();
                 let turns = session.replay(cursor).ok_or("Cursor beyond the journal")?;
-                let next_cursor = cursor + turns.len();
-                let turns: Vec<_> = turns
-                    .iter()
-                    .map(|turn| json!({"prompt": turn.prompt, "reply": turn.reply}))
-                    .collect();
-                Ok(json!({"cursor": next_cursor, "turns": turns}))
+                let limit = if rich {
+                    limit.unwrap_or(1).clamp(1, 32)
+                } else {
+                    turns.len()
+                };
+                let mut entries = Vec::new();
+                let mut bytes = 0;
+                for turn in turns.iter().take(limit) {
+                    let mut entry = json!({"prompt":turn.prompt, "reply":turn.reply});
+                    if rich {
+                        if let Some(content) = &turn.rich {
+                            entry["content"] = serde_json::from_str(content)?;
+                        }
+                        bytes += entry.to_string().len() + 1;
+                        if bytes > REPLAY_PAGE_BYTES && !entries.is_empty() {
+                            break;
+                        }
+                    }
+                    entries.push(entry);
+                }
+                let next_cursor = cursor + entries.len();
+                let more = entries.len() < turns.len();
+                let mut result = json!({"cursor":next_cursor, "turns":entries});
+                if rich {
+                    result["more"] = json!(more);
+                }
+                Ok(result)
             }
-            Request::Submit { text } => {
+            Request::Submit { text, attachments } => {
                 let _submission = self
                     .submission
                     .try_lock()
                     .map_err(|_| "Rat owner is busy")?;
                 let mut session = self.session.lock().unwrap();
-                session.submit(&text)?;
+                let blocks = session.agent().prepare(&text, attachments)?;
+                let prompt: Vec<_> = blocks
+                    .iter()
+                    .filter(|block| {
+                        !matches!(
+                            block,
+                            agent_client_protocol::v1::schema::ContentBlock::Text(_)
+                        )
+                    })
+                    .collect();
+                let prompt = serde_json::to_value(prompt)?;
+                session.submit_with(&text, |agent, id| {
+                    let (reply, response) = agent.send(id, blocks)?;
+                    Ok((
+                        reply,
+                        Some(json!({"prompt":prompt, "reply":response}).to_string()),
+                    ))
+                })?;
                 Ok(json!({"cursor": session.replay(0).unwrap_or_default().len()}))
             }
             Request::Events { turn_id, cursor } => {
@@ -242,7 +290,7 @@ fn serve(directory: &Path, create: Option<Launch>) -> Result<()> {
         Session::reopen(&journal, location.origin(), agent)?
     };
     let owner = Arc::new(Owner {
-        discovery: json!({"version":1, "rex":location, "acp_session_id":session.binding().1}),
+        discovery: json!({"version":1, "rex":location, "acp_session_id":session.binding().1, "prompt_capabilities":session.agent().capabilities()}),
         session: Mutex::new(session),
         submission: Mutex::new(()),
         interaction,
@@ -307,7 +355,7 @@ fn read_request(stream: &mut UnixStream) -> Result<Request> {
             return Ok(serde_json::from_slice(&request)?);
         }
         if request.len() + count > MAX_REQUEST {
-            return Err("Request exceeds 64 KiB".into());
+            return Err("Request exceeds 2 MiB".into());
         }
         request.extend_from_slice(&buffer[..count]);
     }
@@ -376,7 +424,7 @@ fn run() -> Result<()> {
                 .take(MAX_REQUEST as u64 + 1)
                 .read_to_end(&mut request)?;
             if request.len() > MAX_REQUEST {
-                return Err("Request exceeds 64 KiB".into());
+                return Err("Request exceeds 2 MiB".into());
             }
             println!("{}", call(&directory, &request)?);
             Ok(())

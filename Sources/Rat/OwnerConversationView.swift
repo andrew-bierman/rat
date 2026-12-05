@@ -1,5 +1,7 @@
 #if os(macOS)
+import AppKit
 import RatCore
+import UniformTypeIdentifiers
 import SwiftUI
 
 @MainActor
@@ -7,6 +9,7 @@ struct OwnerConversationView: View {
     let client: OwnerClient
     let identity: OwnerIdentity
     let drafts: ConversationDraftStore<OwnerIdentity>
+    let attachmentDrafts: OwnerAttachmentDrafts
     @State private var turns: [Turn]?
     @State private var cursor = 0
     @State private var live = OwnerLiveTurn()
@@ -19,6 +22,13 @@ struct OwnerConversationView: View {
     @State private var connectionStatus: String?
     @State private var actionStatus: String?
     @State private var historyStatus: String?
+    @State private var capabilities: OwnerPromptCapabilities?
+    @State private var picking = false
+
+    private var attachments: [OwnerPickedAttachment] {
+        get { attachmentDrafts[identity] }
+        nonmutating set { attachmentDrafts[identity] = newValue }
+    }
 
     private var page: OwnerTurnPage? { live.page }
     private var active: Bool { page?.active == true }
@@ -40,7 +50,7 @@ struct OwnerConversationView: View {
     }
 
     private var content: ConversationContent {
-        let sendAction: (() -> Void)? = connected && !unsupported ? { self.send() } : nil
+        let sendAction: (() -> Void)? = connected && !unsupported && !picking ? { self.send() } : nil
         let activePage = active ? page : nil
         let stopAction: (() -> Void)? = activePage.map { page in { self.stop(turnID: page.id) } }
         return ConversationContent(
@@ -56,7 +66,11 @@ struct OwnerConversationView: View {
             permissionID: permission?.id,
             stop: stopAction,
             stopDisabled: !connected || stopping,
-            send: sendAction
+            send: sendAction,
+            rich: true,
+            hasAttachments: !attachments.isEmpty,
+            composerAccessory: AnyView(attachmentMenu),
+            attachmentList: attachments.isEmpty ? nil : AnyView(attachmentList)
         )
     }
 
@@ -78,8 +92,8 @@ struct OwnerConversationView: View {
     private func activity(for page: OwnerTurnPage) -> some View {
         let permission = permission
         return VStack(alignment: .leading, spacing: 10) {
-            if live.truncated {
-                Text("Showing the latest live text.")
+            if live.updatesDropped {
+                Text("Showing the latest live updates.")
             }
             ForEach(live.tools.filter { $0.id != permission?.toolCall.toolCallId }) { tool in
                 LabeledContent(tool.title ?? "Tool", value: tool.status?.replacingOccurrences(of: "_", with: " ") ?? "")
@@ -156,7 +170,7 @@ struct OwnerConversationView: View {
             let previous = page
             let next = try await client.events(identity, turnID: previous?.id, cursor: previous?.cursor ?? 0)
             guard !Task.isCancelled else { return }
-            if previous?.id != next?.id {
+            if !connected || previous?.id != next?.id {
                 pendingPermissions = []
                 requestedStop = false
                 historyNeeded = true
@@ -190,6 +204,7 @@ struct OwnerConversationView: View {
         defer { loadingHistory = false }
         do {
             let replay = try await client.replay(identity, cursor: cursor)
+            capabilities = replay.capabilities
             if turns == nil || !replay.turns.isEmpty { turns = (turns ?? []) + replay.turns }
             cursor = replay.cursor
             historyStatus = nil
@@ -199,24 +214,115 @@ struct OwnerConversationView: View {
         }
     }
 
+    private var attachmentMenu: some View {
+        Menu {
+            Button("Reference File…") { pick(.reference) }
+                .disabled(capabilities?.resourceLink != true)
+            Button(capabilities?.embeddedContext == true ? "Embed Text File…" : "Embed Text File · Unsupported") {
+                pick(.context)
+            }
+            .disabled(capabilities?.embeddedContext != true)
+            Button(capabilities?.image == true ? "Attach Image…" : "Attach Image · Unsupported") { pick(.image) }
+                .disabled(capabilities?.image != true)
+            Text("Audio input is unavailable")
+        } label: {
+            Label("Add attachment", systemImage: "paperclip")
+        }
+        .fixedSize()
+        .help("Add an ACP attachment")
+        .disabled(!connected || active || drafts.isSending(for: identity) || picking || attachments.count >= 8 ||
+                  capabilities == nil)
+    }
+
+    private var attachmentList: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(attachments) { item in
+                HStack {
+                    Text(item.name).lineLimit(1)
+                    Text(item.summary).foregroundStyle(.secondary)
+                    Spacer()
+                    Button("Remove \(item.name)", systemImage: "xmark.circle") {
+                        attachments.removeAll { $0.id == item.id }
+                    }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.borderless)
+                    .disabled(drafts.isSending(for: identity))
+                }
+            }
+        }
+        .font(.caption)
+    }
+
+    private func pick(_ mode: OwnerAttachmentFile.Mode) {
+        guard let capabilities, !picking, attachments.count < 8 else { return }
+        let summary: String
+        switch mode {
+        case .reference:
+            guard capabilities.resourceLink else { return }
+            summary = "Shares path"
+        case .context:
+            guard capabilities.embeddedContext else { return }
+            summary = "Shares text and path"
+        case .image:
+            guard capabilities.image else { return }
+            summary = "Shares image bytes"
+        }
+        picking = true
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = false
+        panel.allowsMultipleSelection = false
+        panel.resolvesAliases = false
+        panel.allowedContentTypes = mode.extensions.compactMap { UTType(filenameExtension: $0) }
+        panel.prompt = "Attach"
+        panel.message = summary
+        panel.begin { result in
+            guard result == .OK, let url = panel.url else {
+                picking = false
+                return
+            }
+            Task {
+                defer { picking = false }
+                do {
+                    let value = try await Task.detached { try OwnerAttachmentFile.load(url, mode: mode) }.value
+                    guard attachments.count < 8, !drafts.isSending(for: identity) else { return }
+                    attachments.append(OwnerPickedAttachment(name: url.lastPathComponent, summary: summary, value: value))
+                    actionStatus = nil
+                } catch {
+                    actionStatus = switch mode {
+                    case .reference: "Choose a regular text or PDF file up to 16 MiB."
+                    case .context: "Choose a UTF-8 text file up to 64 KiB."
+                    case .image: "Choose a PNG or JPEG up to 1 MiB and 4,096 pixels per side."
+                    }
+                }
+            }
+        }
+    }
+
     private func send() {
         guard connected, !unsupported, !active, !loadingHistory, !historyNeeded, turns != nil,
-              let submission = drafts.beginSend(for: identity) else { return }
+              !picking, let submission = drafts.beginSend(for: identity, allowsEmpty: !attachments.isEmpty) else { return }
+        let selected = attachments
         actionStatus = nil
         Task {
             let sent: Bool
             do {
-                _ = try await client.submit(submission.text, to: identity)
+                _ = try await client.submit(submission.text, attachments: selected.map(\.value), to: identity)
                 sent = true
             } catch OwnerError.cancelled {
                 // The owner writes the cancelled turn before reporting this outcome.
                 sent = true
-            } catch OwnerError.invalidPrompt {
-                actionStatus = OwnerError.invalidPrompt.localizedDescription
+            } catch let error as OwnerError where [
+                OwnerError.invalidPrompt, .invalidAttachment, .promptImagesUnavailable, .embeddedContextUnavailable
+            ].contains(error) {
+                actionStatus = error.localizedDescription
                 sent = false
             } catch {
                 actionStatus = "Send could not be confirmed. Check the conversation before trying again."
                 sent = false
+            }
+            if sent {
+                let sentIDs = Set(selected.map(\.id))
+                attachments.removeAll { sentIDs.contains($0.id) }
             }
             drafts.finishSend(submission, succeeded: sent)
             historyNeeded = true

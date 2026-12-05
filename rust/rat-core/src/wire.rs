@@ -1,5 +1,7 @@
 //! Stable ACP v1 over one SDK-owned stdio child per journal owner.
+mod content;
 mod interaction;
+pub use content::{Attachment, MAX_RICH_REQUEST};
 pub use interaction::Interaction;
 use std::{
     path::PathBuf,
@@ -12,9 +14,9 @@ use agent_client_protocol::{
     schema::ProtocolVersion,
     v1::{
         schema::{
-            InitializeRequest, LoadSessionRequest, NewSessionRequest, PromptRequest,
-            RequestPermissionRequest, ResumeSessionRequest, SessionId, SessionNotification,
-            StopReason,
+            ContentBlock, InitializeRequest, LoadSessionRequest, NewSessionRequest,
+            PromptCapabilities, PromptRequest, RequestPermissionRequest, ResumeSessionRequest,
+            SessionId, SessionNotification, StopReason,
         },
         ConnectionTo,
     },
@@ -28,6 +30,9 @@ use futures::{
 };
 
 use crate::{Acp, Failure, PromptReply};
+use serde_json::{json, Value};
+
+type Reply = Result<(PromptReply, Vec<Value>), Failure>;
 
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 const TURN_TIMEOUT: Duration = Duration::from_secs(120);
@@ -39,8 +44,8 @@ enum Open {
 
 struct Prompt {
     session: String,
-    text: String,
-    reply: SyncSender<Result<PromptReply, Failure>>,
+    blocks: Vec<ContentBlock>,
+    reply: SyncSender<Reply>,
 }
 
 struct Worker {
@@ -64,6 +69,7 @@ pub struct StdioAcp {
     launch: Option<(AcpAgentConfig, PathBuf)>,
     worker: Option<Worker>,
     interaction: Interaction,
+    capabilities: PromptCapabilities,
 }
 
 impl StdioAcp {
@@ -72,11 +78,43 @@ impl StdioAcp {
             launch: Some((config, cwd)),
             worker: None,
             interaction: Interaction::default(),
+            capabilities: PromptCapabilities::default(),
         }
     }
 
     pub fn interaction(&self) -> Interaction {
         self.interaction.clone()
+    }
+
+    pub fn capabilities(&self) -> Value {
+        json!({
+            "image": self.capabilities.image,
+            "embeddedContext": self.capabilities.embedded_context,
+            "resourceLink": true,
+            "audio": false,
+        })
+    }
+
+    pub fn prepare(
+        &self,
+        text: &str,
+        attachments: Vec<Attachment>,
+    ) -> Result<Vec<ContentBlock>, Failure> {
+        if attachments.len() > 8
+            || text.len() > 64 * 1024
+            || text.contains('\0')
+            || (text.trim().is_empty() && attachments.is_empty())
+        {
+            return Err(Failure::InvalidAttachment("Invalid ACP prompt"));
+        }
+        let mut blocks = Vec::new();
+        if !text.trim().is_empty() {
+            blocks.push(text.into());
+        }
+        for attachment in attachments {
+            blocks.push(attachment.into_block(&self.capabilities)?);
+        }
+        Ok(blocks)
     }
 
     fn open(&mut self, open: Open) -> Result<String, Failure> {
@@ -162,7 +200,13 @@ impl StdioAcp {
                                 return Ok(());
                             }
                         };
-                        if setup_tx.send(Ok(session.to_string())).is_err() {
+                        if setup_tx
+                            .send(Ok((
+                                session.to_string(),
+                                init.agent_capabilities.prompt_capabilities,
+                            )))
+                            .is_err()
+                        {
                             return Ok(());
                         }
 
@@ -172,18 +216,21 @@ impl StdioAcp {
                                 break;
                             }
                             let prompt = connection
-                                .send_request(PromptRequest::new(
-                                    session.clone(),
-                                    vec![request.text.into()],
-                                ))
+                                .send_request(PromptRequest::new(session.clone(), request.blocks))
                                 .block_task();
                             interaction.begin(session.clone(), connection.clone());
                             let result = match prompt.await {
                                 Ok(response) => interaction
                                     .finish(Some(response.stop_reason), None)
-                                    .map(|text| PromptReply {
-                                        text,
-                                        cancelled: response.stop_reason == StopReason::Cancelled,
+                                    .map(|(text, blocks)| {
+                                        (
+                                            PromptReply {
+                                                text,
+                                                cancelled: response.stop_reason
+                                                    == StopReason::Cancelled,
+                                            },
+                                            blocks,
+                                        )
                                     })
                                     .ok_or(Failure::AgentFailed),
                                 Err(_) => {
@@ -208,10 +255,11 @@ impl StdioAcp {
             abort,
             thread: Some(thread),
         };
-        let id = setup_rx
+        let (id, capabilities) = setup_rx
             .recv_timeout(REQUEST_TIMEOUT)
             .map_err(|_| Failure::AgentFailed)??;
         self.worker = Some(worker);
+        self.capabilities = capabilities;
         Ok(id)
     }
 }
@@ -230,13 +278,20 @@ impl Acp for StdioAcp {
     }
 
     fn prompt(&mut self, session: &str, text: &str) -> Result<PromptReply, Failure> {
+        self.send(session, vec![text.into()])
+            .map(|(reply, _)| reply)
+    }
+}
+
+impl StdioAcp {
+    pub fn send(&mut self, session: &str, blocks: Vec<ContentBlock>) -> Reply {
         let worker = self.worker.as_ref().ok_or(Failure::AgentFailed)?;
         let (reply, response) = mpsc::sync_channel(1);
         worker
             .prompts
             .unbounded_send(Prompt {
                 session: session.into(),
-                text: text.into(),
+                blocks,
                 reply,
             })
             .map_err(|_| Failure::AgentFailed)?;

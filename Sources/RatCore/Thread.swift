@@ -24,6 +24,9 @@ public struct Turn: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
     public let role: String
     public let text: String
+    #if os(macOS)
+    public var content: [OwnerContentEntry]? = nil
+    #endif
 }
 
 public enum RatError: LocalizedError {

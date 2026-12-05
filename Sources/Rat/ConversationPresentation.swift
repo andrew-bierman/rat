@@ -73,6 +73,10 @@ struct ConversationContent: View {
     var stop: (() -> Void)?
     var stopDisabled = false
     var send: (() -> Void)?
+    var rich = false
+    var hasAttachments = false
+    var composerAccessory: AnyView?
+    var attachmentList: AnyView?
 
     var body: some View {
         VStack(spacing: 0) {
@@ -97,8 +101,8 @@ struct ConversationContent: View {
                 .onChange(of: permissionID) { _, id in
                     if id != nil { proxy.scrollTo("latest", anchor: .bottom) }
                 }
-                .onChange(of: streaming?.text) { _, text in
-                    if text != nil { proxy.scrollTo("latest", anchor: .bottom) }
+                .onChange(of: streaming) { _, message in
+                    if message != nil { proxy.scrollTo("latest", anchor: .bottom) }
                 }
             }
             Divider()
@@ -106,7 +110,9 @@ struct ConversationContent: View {
                 if let status {
                     Text(status).font(.caption).foregroundStyle(.secondary)
                 }
+                attachmentList
                 HStack(alignment: .bottom, spacing: 8) {
+                    composerAccessory
                     TextField("Message", text: $draft, axis: .vertical)
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(1...6)
@@ -120,7 +126,7 @@ struct ConversationContent: View {
                         Button("Send", systemImage: "arrow.up") { send?() }
                             .buttonStyle(.borderedProminent)
                             .disabled(send == nil || sending || turns == nil ||
-                                      draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                                      (draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !hasAttachments))
                     }
                 }
             }
@@ -134,11 +140,19 @@ struct ConversationContent: View {
     @ViewBuilder
     private func message(for turn: Turn) -> some View {
         let isUser = turn.role == "user"
-        let text = Text(turn.text)
-            .font(.body)
-            .lineSpacing(4)
-            .textSelection(.enabled)
-            .accessibilityLabel(isUser ? Text("You: \(turn.text)") : Text("\(assistantName): \(turn.text)"))
+        let text = Group {
+            if rich {
+                OwnerRichContentView(turn: turn)
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel(isUser ? "You" : assistantName)
+            } else {
+                Text(turn.text)
+                    .font(.body)
+                    .lineSpacing(4)
+                    .textSelection(.enabled)
+                    .accessibilityLabel(isUser ? Text("You: \(turn.text)") : Text("\(assistantName): \(turn.text)"))
+            }
+        }
 
         if isUser {
             HStack(spacing: 0) {

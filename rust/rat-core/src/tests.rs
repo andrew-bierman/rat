@@ -138,3 +138,26 @@ fn failed_turn_is_visible_and_never_retried_implicitly() {
     assert_eq!(calls.prompts, ["uncertain"]);
     assert!(calls.restores.is_empty());
 }
+
+#[test]
+fn legacy_and_rich_replies_share_one_journal_without_collisions() {
+    let fixture = Fixture::new("rich-compat");
+    let path = fixture.journal();
+    let fake = Fake::default();
+    let mut owner = Session::create(&path, origin(), fake.clone()).unwrap();
+    owner.submit("one").unwrap();
+    let payload = r#"{"prompt":[{"type":"resource_link","uri":"file:///fixture.txt"}]}"#;
+    owner.submit_with("two", |agent, id| {
+        agent.prompt(id, "two").map(|reply| (reply, Some(payload.into())))
+    }).unwrap();
+    owner.submit("three").unwrap();
+    drop(owner);
+    let owner = Session::reopen(&path, origin(), fake).unwrap();
+    let history = owner.replay(0).unwrap();
+    assert_eq!(history[0].reply, "reply to one");
+    assert_eq!(history[0].rich, None);
+    assert_eq!(history[1].reply, "reply to two");
+    assert_eq!(history[1].rich.as_deref(), Some(payload));
+    assert_eq!(history[2].reply, "reply to three");
+    assert_eq!(history[2].rich, None);
+}

@@ -95,6 +95,10 @@ struct OwnerSocket: Sendable {
         if let result = envelope.result, envelope.error == nil { return result }
         if let error = envelope.error, envelope.result == nil {
             switch error {
+            case "Invalid ACP attachment": throw OwnerError.invalidAttachment
+            case "Invalid ACP prompt": throw OwnerError.invalidPrompt
+            case "Agent does not support prompt images": throw OwnerError.promptImagesUnavailable
+            case "Agent does not support embedded file context": throw OwnerError.embeddedContextUnavailable
             case "ACP turn cancelled": throw OwnerError.cancelled
             case "Unknown live turn": throw OwnerError.expiredTurn
             case let message where message.hasPrefix("unknown variant `events`, expected "):

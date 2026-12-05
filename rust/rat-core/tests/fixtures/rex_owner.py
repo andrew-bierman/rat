@@ -1,6 +1,8 @@
 """Bounded owner test. RAT_TEST_REAL_REX=1 uses a disposable native Rex server."""
+import base64
 import json
 import os
+import select
 from pathlib import Path
 import shlex
 import shutil
@@ -40,10 +42,12 @@ def stop(process):
 def exercise(root, binary, real, mode):
     directory = root / "chat"
     audit = root / "audit"
-    env = os.environ.copy()
-    for key in list(env):
-        if key.startswith("REX_"):
-            del env[key]
+    env = {
+        "PATH": os.environ["PATH"], "HOME": str(root), "TMPDIR": str(root),
+        "LANG": "en_US.UTF-8", "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    capture = os.environ.get("RAT_TEST_CAPTURE_SWIFT")
+    canary = None
     endpoint = f"unix://{root}/rex.sock"
     env.update(REX_SERVER=endpoint, REX_BLOCK="block:fixture")
     launch = [
@@ -97,6 +101,11 @@ def exercise(root, binary, real, mode):
     owner = None
     session = "session:fixture"
     try:
+        if real and capture and mode == "rich-both":
+            canary = socket.socket()
+            canary.bind(("127.0.0.1", 0))
+            canary.listen()
+            env["RAT_FIXTURE_CANARY"] = f"http://127.0.0.1:{canary.getsockname()[1]}"
         if real:
             rex = shutil.which("rex")
             assert rex, "Installed rex is required for RAT_TEST_REAL_REX=1"
@@ -163,6 +172,109 @@ def exercise(root, binary, real, mode):
         else:
             for command in (resume, launch):
                 assert "Cannot claim Rat owner" in run(command, env=env, cwd=root, ok=False)
+
+        if mode.startswith("rich-"):
+            image_allowed = mode in {"rich-both", "rich-image"}
+            context_allowed = mode in {"rich-both", "rich-context"}
+            assert live["prompt_capabilities"] == {
+                "resourceLink": True, "image": image_allowed, "embeddedContext": context_allowed, "audio": False,
+            }
+            reference = {"type": "resource_link", "uri": (root / "missing file.txt").as_uri(),
+                         "name": "missing file.txt", "size": 12}
+            embedded = {"type": "resource", "uri": (root / "missing-context.md").as_uri(),
+                        "text": "explicit context"}
+            # Obtain a valid bounded image emitted by this fake agent over the actual wire.
+            assert client("submit", text="legacy text") == {"cursor": 1}
+            baseline = client("replay", cursor=0)
+            assert baseline["turns"][0]["prompt"] == "legacy text"
+            prior = client("replay", cursor=0, rich=True)["turns"][0]["content"]["reply"]
+            assert [item["content"]["type"] for item in prior] == [
+                "text", "text", "image", "resource_link", "resource", "text",
+            ]
+            if canary is not None:
+                assert prior[2]["content"]["uri"].startswith(env["RAT_FIXTURE_CANARY"] + "/")
+            image = {key: prior[2]["content"][key] for key in ("type", "data", "mimeType")}
+            assert base64.b64decode(image["data"]).startswith(b"\x89PNG")
+            journal = directory / "journal"
+            before = journal.read_bytes()
+            prompts = audit.read_text().count("rich-prompt:")
+            for invalid in [
+                {**reference, "uri": "https://example.invalid/file.txt"},
+                {**reference, "uri": "file://otherhost/file.txt"},
+                {**reference, "uri": "file:///fixture/%2e%2e/missing%20file.txt"},
+                {**reference, "uri": "file:///fixture%2fmissing%20file.txt"},
+                {**reference, "name": "different.txt"},
+                {**reference, "uri": "file:///fixture/app.exe", "name": "app.exe"},
+                {**reference, "size": 16 * 1024 * 1024 + 1},
+            ]:
+                client("submit", text="invalid", attachments=[invalid], error="Invalid ACP attachment")
+            if image_allowed:
+                for invalid in [
+                    {**image, "mimeType": "image/svg+xml"},
+                    {**image, "mimeType": "image/jpeg"},
+                    {**image, "data": "%%%%"},
+                    {**image, "data": base64.b64encode(b"\xff\xd8\xff\xff\xd9").decode(), "mimeType": "image/jpeg"},
+                ]:
+                    client("submit", text="invalid", attachments=[invalid], error="Invalid ACP attachment")
+            else:
+                client("submit", text="", attachments=[image], error="Agent does not support prompt images")
+            if context_allowed:
+                client("submit", text="", attachments=[{**embedded, "text": "a" * 65537}],
+                       error="Invalid ACP attachment")
+            else:
+                client("submit", text="", attachments=[embedded], error="Agent does not support embedded file context")
+            with connect("submit", text="unsupported audio", attachments=[{"type": "audio", "data": "AA=="}]) as stream:
+                assert "unknown variant" in receive(stream)["error"]
+            assert journal.read_bytes() == before and audit.read_text().count("rich-prompt:") == prompts
+
+            attachments = [reference] + ([embedded] if context_allowed else []) + ([image] if image_allowed else [])
+            assert client("submit", text="", attachments=attachments) == {"cursor": 2}
+            wire_prompt = [line for line in audit.read_text().splitlines() if line.startswith("rich-prompt:")][-1]
+            wire_blocks = json.loads(wire_prompt.removeprefix("rich-prompt:"))
+            assert [item["type"] for item in wire_blocks] == [item["type"] for item in attachments]
+            assert wire_blocks[0]["uri"] == reference["uri"]
+            assert not (root / "missing file.txt").exists()
+            assert not (root / "never-written.txt").exists()
+            for rpc in ["blocked-read", "blocked-write", "blocked-terminal"]:
+                until(lambda: audit.read_text().splitlines().count(rpc) == 2)
+            replay = client("replay", cursor=1, rich=True)
+            assert replay["turns"][0]["content"]["reply"] == prior
+            assert replay["turns"][0]["content"]["prompt"] == wire_blocks
+            assert client("replay", cursor=0, rich=True)["more"]
+            assert not replay["more"]
+            events = client("events", cursor=0)["turn"]["events"]
+            assert [event["kind"] for event in events] == [
+                "assistant_text", "assistant_text", "rich_content", "rich_content",
+                "rich_content", "tool_call", "rich_content",
+            ]
+            if real:
+                (root / "restart").touch()
+            else:
+                stop(owner)
+                owner = subprocess.Popen(resume, env=env, cwd=elsewhere)
+            until(lambda: reopen in audit.read_text().splitlines())
+            assert until(discover) == live
+            assert client("replay", cursor=1, rich=True) == replay
+            if real and capture and mode == "rich-both":
+                capture_env = {**env, "RAT_REX": rex[0], "RAT_OWNER_ROOT": str(root),
+                               "RAT_OWNER_REX_ENDPOINT": endpoint}
+                output = Path(os.environ["RAT_TEST_CAPTURE_OUT"])
+                args = [capture, "render-owner-fixture", str(directory), session, block, live["acp_session_id"]]
+                run([*args, str(output / "rat-rich-replay.png"), "replay"], env=capture_env, timeout=25)
+                (root / "workspace-report.pdf").write_bytes(b"%PDF-1.4\n")
+                (root / "fixture-notes.md").write_text("Synthetic attachment for the production composer")
+                (root / "fixture-image.png").write_bytes(base64.b64decode(image["data"]))
+                run([*args, str(output / "rat-rich-composer.png"), "composer"], env=capture_env, timeout=25)
+                with connect("submit", text="rich live", attachments=attachments) as stream:
+                    turn = until(pending_turn)
+                    run([*args, str(output / "rat-rich-live.png")], env=capture_env, timeout=25)
+                    prompt = turn["permissions"][0]
+                    client("select_permission", turn_id=turn["id"], permission_id=prompt["permission_id"],
+                           option_id="allow-fixture")
+                    assert receive(stream)["result"]["cursor"] == 3
+                assert not select.select([canary], [], [], 0.2)[0], "SwiftUI fetched an agent URI"
+            print(f"{'Real isolated Rex' if real else 'Hosted Rex fixture'} rich ACP gates: {mode}")
+            return
 
         assert client("submit", text="one") == {"cursor": 1}
         old_turn = client("events", cursor=0)["turn"]["id"]
@@ -271,6 +383,8 @@ def exercise(root, binary, real, mode):
             stop(owner)
         if server is not None:
             stop(server)
+        if canary is not None:
+            canary.close()
 
 
 with tempfile.TemporaryDirectory(prefix="rr-", dir="/tmp") as temp:
