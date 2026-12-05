@@ -26,13 +26,26 @@ Click **New Conversation** or press **⌘N**. Rex starts the agent in its own se
 
 For a Swift-only development bundle, use `./scripts/setup.sh`. The [legacy Codex bridge](docs/LEGACY-CODEX.md) is an optional path for an existing Codex pane.
 
+## Choose an in-pane renderer
+
+Use a [Rat pane configuration](docs/REX-PANES.md) with `"presentation": "html"` and the absolute paths to your installed tools and agent. Then run:
+
+```sh
+./scripts/setup.sh --pane-config "$HOME/.config/rat/pane.json"
+```
+
+From a local Rex terminal in your project, run `./scripts/rat-pane new /absolute/unused/chat-state` using the checkout’s launcher path. To reattach, use `open` with the same path in the owner’s Rex session. `terminal-app` is a separate configuration choice with a native host verification gate.
+
+![HTML chat viewport from KittyBrowser showing streamed text, approval choices, and Stop](docs/screenshots/html-permission.png)
+
 ## Where Rat runs
 
 | Surface | What you can do | Requirements and status |
 | --- | --- | --- |
 | **Standalone Mac app** | Start and reopen Rex-owned ACP chats, stream replies, review tool approvals, Stop a turn, and focus the original terminal | Supported by the macOS source build. The native flow is exercised with a deterministic Rex fixture. |
-| **Native chat inside a Rex pane** | Experimental host integration | The Lua launcher exposes a panel callback and can open a standalone window. In-pane hosting is outside the standard setup. |
-| **HTML in KittyBrowser** | Read completed turns. Send a confirmed prompt from a separate terminal block in the same Rex session, then refresh the page. | Experimental. Bring Python 3.9+, Chrome, and KittyBrowser v0.3.0. The terminal send path is documented for macOS. [KittyBrowser setup](experiments/kittybrowser/README.md) |
+| **SwiftUI in a Rex pane** | Native `terminal-app` integration | Configuration accepts this choice. Launch is blocked pending verified host binding. |
+| **HTML in KittyBrowser** | Compose, stream replies, approve or reject tools, and Stop in the same pane | Opt-in on macOS. Bring Python 3.9+, Chrome, and KittyBrowser v0.3.0. [HTML presenter](experiments/kittybrowser/HTML.md) |
+| **Terminal UI** | Interact with an ACP owner using terminal controls | Separate optional text interface. [Terminal presenter](experiments/kittybrowser/TERMINAL.md) |
 | **Linux** | Run the Rust ACP core and its tests | No native Rat app. Use Cargo with the [core fixture instructions](rust/rat-core/README.md). |
 
 ## Build and distribution

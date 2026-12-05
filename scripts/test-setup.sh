@@ -40,7 +40,7 @@ case ${0##*/} in
 esac
 TOOL
 chmod +x "$fixture/bin/fake-tool"
-for tool in bash cat dirname env grep ln mkdir rm unlink; do
+for tool in bash cat chmod dirname env grep ln mkdir rm unlink; do
   ln -s "$(type -P "$tool")" "$fixture/bin/$tool"
 done
 export PATH="$fixture/bin"
@@ -62,6 +62,8 @@ expect() {
 cd -P "$checkout"
 checkout=$PWD
 expect 2 'Usage:' scripts/setup.sh --open extra
+expect 2 'Usage:' scripts/setup.sh --pane-config
+expect 2 'Usage:' scripts/setup.sh --pane-config relative.json
 expect 1 'requires macOS' env FAKE_OS=Linux scripts/setup.sh --open
 expect 1 'selected Apple developer tools' env FAKE_TOOLS=0 scripts/setup.sh --open
 expect 1 'Swift 5.9 or later' env FAKE_SWIFT=5.8 scripts/setup.sh --open
@@ -102,6 +104,16 @@ expect 0 'OK      Rex CLI' scripts/setup.sh
 : > "$RAT_SETUP_TRACE"
 expect 0 'OK      Rex CLI' scripts/setup.sh --open
 [[ $(cat "$RAT_SETUP_TRACE") == "packaged"$'\n'"open $checkout/dist/Rat.app" ]]
+cat > scripts/rat-pane <<'PANE'
+#!/bin/bash
+[[ $# -eq 3 && $1 == --config && $3 == doctor ]] || exit 45
+printf 'doctor %s\n' "$2" >> "$RAT_SETUP_TRACE"
+exit 46
+PANE
+chmod +x scripts/rat-pane
+: > "$RAT_SETUP_TRACE"
+expect 46 'OK      cargo' scripts/setup.sh --pane-config "$checkout/pane config.json" --open
+[[ $(cat "$RAT_SETUP_TRACE") == "packaged"$'\n'"doctor $checkout/pane config.json" ]]
 ln -s fake-tool "$fixture/bin/codex"
 expect 1 'Codex CLI 0.166 or later' env FAKE_CODEX=0.165.9 scripts/check-setup.sh --legacy-codex
 expect 0 'OK      codex-cli 0.166.0' scripts/check-setup.sh --legacy-codex
