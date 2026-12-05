@@ -97,6 +97,52 @@ final class OwnerTests: XCTestCase {
                 XCTFail("Accepted a different owner identity")
             } catch {}
         }
+        let approvalSubmission = Task { try await client.submit("permission fixture", to: first) }
+        let approval = try await waitForPermission(presenter, first)
+        var live = OwnerLiveTurn()
+        live.apply(approval)
+        XCTAssertEqual(live.text, "before permission; ")
+        XCTAssertEqual(live.tools.first?.title, "Inspect fixture file")
+        XCTAssertEqual(live.tools.first?.status, "pending")
+        let permission = try XCTUnwrap(approval.permissions.first)
+        XCTAssertEqual(approval.permissions.count, 1)
+        XCTAssertEqual(permission.options.map(\.id), ["allow-fixture", "reject-fixture"])
+        XCTAssertFalse(try String(contentsOf: audit, encoding: .utf8).contains("permission:live:selected"))
+        // This crosses the former Swift socket deadline while the owner waits for a choice.
+        try await Task.sleep(for: .seconds(16))
+        let waiting = try await presenter.events(first, turnID: approval.id, cursor: approval.cursor)
+        XCTAssertEqual(waiting?.permissions.first?.id, permission.id)
+        live.apply(waiting)
+        XCTAssertEqual(live.text, "before permission; ")
+        try await presenter.select(permission.options[0], permission: permission, turnID: approval.id, for: first)
+        let approvedCursor = try await approvalSubmission.value
+        XCTAssertEqual(approvedCursor, 2)
+        live.apply(try await presenter.events(first, turnID: approval.id, cursor: approval.cursor))
+        XCTAssertEqual(live.text, "before permission; after permission")
+        XCTAssertEqual(live.tools.first?.status, "completed")
+
+        let cancelledSubmission = Task { try await client.submit("stop fixture", to: first) }
+        let stopping = try await waitForPermission(presenter, first)
+        live.apply(try await presenter.events(first, turnID: approval.id, cursor: approval.cursor))
+        XCTAssertEqual(live.page?.id, stopping.id)
+        XCTAssertEqual(live.text, "before permission; ")
+        try await presenter.stop(turnID: stopping.id, for: first)
+        let queued = try await presenter.events(first, turnID: stopping.id, cursor: stopping.cursor)
+        XCTAssertEqual(queued?.active, true)
+        XCTAssertEqual(queued?.stopping, true)
+        XCTAssertNil(queued?.stopReason)
+        XCTAssertEqual(queued?.permissions.count, 0)
+        try Data().write(to: root.appendingPathComponent("confirm-stop"))
+        do {
+            _ = try await cancelledSubmission.value
+            XCTFail("Cancellation returned a normal submission receipt")
+        } catch OwnerError.cancelled {}
+        let confirmed = try await presenter.events(first, turnID: stopping.id, cursor: stopping.cursor)
+        XCTAssertEqual(confirmed?.stopReason, "cancelled")
+        XCTAssertEqual(confirmed?.active, false)
+        let cancelledReplay = try await presenter.replay(first, cursor: approvedCursor)
+        XCTAssertEqual(cancelledReplay.turns.map(\.text), ["stop fixture", "before permission; "])
+
         _ = try Rex.run(rex, arguments: scopedRex + ["block", "close", "-s", first.location.sessionID,
                                                     first.location.blockID])
         do {
@@ -112,8 +158,46 @@ final class OwnerTests: XCTestCase {
         initialize:1
         session/new
         session/prompt:saved-acp-session:one
+        session/prompt:saved-acp-session:permission fixture
+        permission:foreign:cancelled
+        permission:live:selected:allow-fixture
+        session/prompt:saved-acp-session:stop fixture
+        permission:foreign:cancelled
+        session/cancel:saved-acp-session
+        permission:live:cancelled
 
         """)
+    }
+
+    private func waitForPermission(_ client: OwnerClient, _ identity: OwnerIdentity) async throws -> OwnerTurnPage {
+        for _ in 0..<40 {
+            if let turn = try await client.events(identity), turn.active, !turn.permissions.isEmpty { return turn }
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        throw OwnerError.unavailable
+    }
+
+    func testLiveTailBoundsAndDropsOldTurnData() throws {
+        let chunk = String(repeating: "🌿", count: 10_000)
+        let event = ["kind": "assistant_text", "text": chunk]
+        func page(_ id: String, dropped: Bool, events: [[String: String]]) throws -> OwnerTurnPage {
+            let data = try JSONSerialization.data(withJSONObject: [
+                "id": id, "active": true, "stopping": false, "cursor": events.count,
+                "dropped": dropped, "events": events, "permissions": [],
+            ])
+            return try JSONDecoder().decode(OwnerTurnPage.self, from: data)
+        }
+        var turn = OwnerLiveTurn()
+        turn.apply(try page("first", dropped: false, events: [event]))
+        XCTAssertTrue(turn.truncated)
+        XCTAssertEqual(turn.text.utf8.count, 32 * 1024)
+        XCTAssertFalse(turn.text.contains("�"))
+        turn.apply(try page("first", dropped: true, events: [["kind": "assistant_text", "text": "latest"]]))
+        XCTAssertTrue(turn.truncated)
+        XCTAssertEqual(turn.text, "latest")
+        turn.apply(try page("next", dropped: false, events: []))
+        XCTAssertFalse(turn.truncated)
+        XCTAssertTrue(turn.text.isEmpty)
     }
 
     private struct RexSession: Decodable {

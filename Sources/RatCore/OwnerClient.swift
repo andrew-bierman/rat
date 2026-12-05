@@ -49,6 +49,7 @@ public struct OwnerLaunch: Sendable {
 
 public enum OwnerError: LocalizedError {
     case configuration, unavailable, mismatch, invalidReply, rejected, invalidPrompt
+    case cancelled, expiredTurn, interactionsUnavailable
 
     public var errorDescription: String? {
         switch self {
@@ -57,6 +58,9 @@ public enum OwnerError: LocalizedError {
         case .mismatch: return "The Rex owner no longer matches this conversation."
         case .invalidReply: return "The Rex owner returned an invalid response."
         case .rejected: return "The Rex owner could not complete the request. Check the session in Rex."
+        case .cancelled: return "Stopped."
+        case .expiredTurn: return "The live turn has changed."
+        case .interactionsUnavailable: return "Live controls are unavailable. Continue in the original Rex pane."
         case .invalidPrompt: return "Enter a nonempty message that fits in a 64 KB request."
         }
     }
@@ -123,7 +127,7 @@ public struct OwnerClient: Sendable {
     }
 
     public func replay(_ identity: OwnerIdentity, cursor: Int) async throws -> OwnerReplay {
-        try await Task.detached(priority: .utility) {
+        try await Self.performBlocking {
             guard cursor >= 0 else { throw OwnerError.invalidReply }
             let socket = try verifiedSocket(identity)
             let page: Page = try socket.request(Request(op: "replay", cursor: cursor))
@@ -135,11 +139,11 @@ public struct OwnerClient: Sendable {
                         Turn(id: id + 1, role: "assistant", text: turn.reply)]
             }
             return OwnerReplay(cursor: page.cursor, turns: turns)
-        }.value
+        }
     }
 
     public func submit(_ text: String, to identity: OwnerIdentity) async throws -> Int {
-        try await Task.detached(priority: .userInitiated) {
+        try await Self.performBlocking {
             guard !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else {
                 throw OwnerError.invalidPrompt
             }
@@ -147,10 +151,53 @@ public struct OwnerClient: Sendable {
             let data = try JSONEncoder().encode(request)
             guard data.count <= 64 * 1024 else { throw OwnerError.invalidPrompt }
             let socket = try verifiedSocket(identity)
-            let receipt: Receipt = try socket.request(data)
+            // Rust gives the prompt 120 seconds and acknowledges after the journal write.
+            let receipt: Receipt = try socket.exchange(data, replySeconds: 125)
             guard receipt.cursor > 0 else { throw OwnerError.invalidReply }
             return receipt.cursor
-        }.value
+        }
+    }
+
+    public func events(_ identity: OwnerIdentity, turnID: String? = nil, cursor: Int = 0) async throws -> OwnerTurnPage? {
+        try await Self.performBlocking {
+            let socket = try verifiedSocket(identity)
+            let request = Request(op: "events", cursor: cursor, turnID: turnID)
+            let reply: Events
+            do {
+                reply = try socket.request(request)
+            } catch OwnerError.expiredTurn where turnID != nil {
+                let latest: Events = try socket.request(Request(op: "events", cursor: 0))
+                return latest.turn
+            }
+            return reply.turn
+        }
+    }
+
+    public func select(_ option: OwnerPermission.Option, permission: OwnerPermission,
+                       turnID: String, for identity: OwnerIdentity) async throws {
+        guard permission.options.contains(where: { $0.id == option.id }) else { throw OwnerError.rejected }
+        try await queue(Request(op: "select_permission", turnID: turnID,
+                                permissionID: permission.id, optionID: option.id), for: identity)
+    }
+
+    public func stop(turnID: String, for identity: OwnerIdentity) async throws {
+        try await queue(Request(op: "stop", turnID: turnID), for: identity)
+    }
+
+    private func queue(_ request: Request, for identity: OwnerIdentity) async throws {
+        try await Self.performBlocking {
+            let ack: Queued = try verifiedSocket(identity).request(request)
+            guard ack.queued else { throw OwnerError.invalidReply }
+        }
+    }
+
+    // Blocking socket reads must leave Swift's cooperative executor available for live controls.
+    private static func performBlocking<T: Sendable>(_ work: @escaping @Sendable () throws -> T) async throws -> T {
+        try await withCheckedThrowingContinuation { continuation in
+            DispatchQueue.global(qos: .userInitiated).async {
+                continuation.resume(with: Result(catching: work))
+            }
+        }
     }
 
     public func focus(_ identity: OwnerIdentity) async throws {
@@ -258,7 +305,19 @@ public struct OwnerClient: Sendable {
         let op: String
         var cursor: Int? = nil
         var text: String? = nil
+        var turnID: String? = nil
+        var permissionID: UInt64? = nil
+        var optionID: String? = nil
+
+        enum CodingKeys: String, CodingKey {
+            case op, cursor, text
+            case turnID = "turn_id"
+            case permissionID = "permission_id"
+            case optionID = "option_id"
+        }
     }
+    private struct Events: Decodable { let turn: OwnerTurnPage? }
+    private struct Queued: Decodable { let queued: Bool }
     private struct Receipt: Decodable { let cursor: Int }
     private struct Page: Decodable {
         struct Pair: Decodable { let prompt: String; let reply: String }

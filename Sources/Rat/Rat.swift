@@ -27,6 +27,10 @@ enum Rat {
             return
         }
         #if DEBUG
+        if CommandLine.arguments.dropFirst().first == "render-owner-fixture" {
+            RatOwnerCapture.run(Array(CommandLine.arguments.dropFirst(2)))
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "render-sample" {
             do {
                 try RatSample.capture(arguments: Array(CommandLine.arguments.dropFirst(2)))

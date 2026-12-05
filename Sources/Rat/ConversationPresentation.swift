@@ -64,6 +64,7 @@ struct ConversationContent: View {
     var status: String?
     var sending = false
     var assistantName = "Agent"
+    var streaming: Turn?
     var send: (() -> Void)?
 
     var body: some View {
@@ -74,6 +75,7 @@ struct ConversationContent: View {
                         ForEach(turns ?? []) { turn in
                             message(for: turn)
                         }
+                        if let streaming { message(for: streaming) }
                         Color.clear.frame(height: 1).id("latest")
                     }
                     .frame(maxWidth: 620)
@@ -82,6 +84,9 @@ struct ConversationContent: View {
                     .frame(maxWidth: .infinity)
                 }
                 .onChange(of: turns?.count) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
+                .onChange(of: streaming?.text) { _, text in
+                    if text != nil { proxy.scrollTo("latest", anchor: .bottom) }
+                }
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {

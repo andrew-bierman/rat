@@ -40,16 +40,16 @@ struct OwnerSocket: Sendable {
     }
 
     func request<Input: Encodable, Output: Decodable>(_ input: Input) throws -> Output {
-        try request(JSONEncoder().encode(input))
+        try exchange(JSONEncoder().encode(input), replySeconds: 15)
     }
 
-    func request<Output: Decodable>(_ data: Data) throws -> Output {
+    func exchange<Output: Decodable>(_ data: Data, replySeconds: Int) throws -> Output {
         let fd = socket(AF_UNIX, SOCK_STREAM, 0)
         guard fd >= 0 else { throw OwnerError.unavailable }
         defer { close(fd) }
 
         var noSignal: Int32 = 1
-        var readTimeout = timeval(tv_sec: 15, tv_usec: 0)
+        var readTimeout = timeval(tv_sec: replySeconds, tv_usec: 0)
         var writeTimeout = timeval(tv_sec: 2, tv_usec: 0)
         guard setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &noSignal, socklen_t(MemoryLayout.size(ofValue: noSignal))) == 0,
               setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &readTimeout, socklen_t(MemoryLayout.size(ofValue: readTimeout))) == 0,
@@ -93,7 +93,15 @@ struct OwnerSocket: Sendable {
         do { envelope = try JSONDecoder().decode(Envelope<Output>.self, from: reply) }
         catch { throw OwnerError.invalidReply }
         if let result = envelope.result, envelope.error == nil { return result }
-        if envelope.error != nil, envelope.result == nil { throw OwnerError.rejected }
+        if let error = envelope.error, envelope.result == nil {
+            switch error {
+            case "ACP turn cancelled": throw OwnerError.cancelled
+            case "Unknown live turn": throw OwnerError.expiredTurn
+            case let message where message.hasPrefix("unknown variant `events`, expected "):
+                throw OwnerError.interactionsUnavailable
+            default: throw OwnerError.rejected
+            }
+        }
         throw OwnerError.invalidReply
     }
 
