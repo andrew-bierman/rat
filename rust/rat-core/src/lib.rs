@@ -1,3 +1,6 @@
+#[cfg(feature = "acp-wire")]
+pub mod wire;
+
 use std::{
     fmt,
     fs::{File, OpenOptions},
@@ -21,6 +24,7 @@ pub enum Failure {
     BindingMismatch,
     UnresolvedTurn,
     ResumeUnavailable,
+    ResumeUnsupported,
     AgentFailed,
 }
 
@@ -33,6 +37,7 @@ impl fmt::Display for Failure {
             Self::BindingMismatch => f.write_str("Rex origin differs from the saved binding"),
             Self::UnresolvedTurn => f.write_str("Previous prompt outcome is unknown"),
             Self::ResumeUnavailable => f.write_str("The saved ACP session cannot be restored"),
+            Self::ResumeUnsupported => f.write_str("The agent does not advertise ACP session/resume"),
             Self::AgentFailed => f.write_str("ACP agent request failed"),
         }
     }
@@ -136,9 +141,7 @@ impl<A: Acp> Session<A> {
                 reply: reply.to_owned(),
             });
         }
-        agent
-            .restore_exact(&acp_id)
-            .map_err(|_| Failure::ResumeUnavailable)?;
+        agent.restore_exact(&acp_id)?;
         Ok(Self {
             agent,
             journal,
