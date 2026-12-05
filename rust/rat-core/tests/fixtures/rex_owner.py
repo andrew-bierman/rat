@@ -52,15 +52,34 @@ def exercise(root, binary, real):
     ]
     resume = [binary, str(directory), "resume"]
 
-    def client(operation, **fields):
+    def connect(operation, **fields):
         payload = json.dumps({"op": operation, **fields})
-        with socket.socket(socket.AF_UNIX) as stream:
+        stream = socket.socket(socket.AF_UNIX)
+        try:
             stream.settimeout(12)
             stream.connect(str(directory / "sock"))
             stream.sendall(payload.encode())
             stream.shutdown(socket.SHUT_WR)
-            with stream.makefile() as reply:
-                return json.load(reply)["result"]
+            return stream
+        except BaseException:
+            stream.close()
+            raise
+
+    def receive(stream):
+        with stream.makefile() as reply:
+            return json.load(reply)
+
+    def client(operation, *, error=None, **fields):
+        with connect(operation, **fields) as stream:
+            result = receive(stream)
+        if error is not None:
+            assert result == {"error": error}, result
+            return
+        return result["result"]
+
+    def pending_turn():
+        turn = client("events", cursor=0)["turn"]
+        return turn if turn and turn["permissions"] else None
 
     def discover():
         try:
@@ -139,6 +158,7 @@ def exercise(root, binary, real):
                 assert "Cannot claim Rat owner" in run(command, env=env, cwd=root, ok=False)
 
         assert client("submit", text="one") == {"cursor": 1}
+        old_turn = client("events", cursor=0)["turn"]["id"]
         first = client("replay", cursor=0)
         assert first == {"cursor": 1, "turns": [{"prompt": "one", "reply": "reply one"}]}
         assert client("replay", cursor=0) == first
@@ -165,11 +185,72 @@ def exercise(root, binary, real):
         assert client("replay", cursor=1) == {
             "cursor": 2, "turns": [{"prompt": "two", "reply": "reply two"}],
         }
+        with connect("submit", text="permission fixture"):
+            approval = until(pending_turn)
+            assert approval["active"] and not approval["stopping"]
+            assert approval["events"] == [
+                {"kind": "assistant_text", "text": "before permission; "},
+                {"kind": "tool_call", "tool_call_id": "fixture-tool",
+                 "title": "Inspect fixture file", "status": "pending"},
+            ]
+        # The submitter detached. Reconnect to the same pending question before choosing.
+        assert client("discover") == live
+        assert client("events", turn_id=approval["id"], cursor=approval["cursor"])["turn"]["permissions"] == approval["permissions"]
+        question, = approval["permissions"]
+        assert question["tool_call"]["toolCallId"] == "fixture-tool"
+        assert [(option["optionId"], option["kind"]) for option in question["options"]] == [
+            ("allow-fixture", "allow_once"), ("reject-fixture", "reject_once"),
+        ]
+        selection = {"turn_id": approval["id"], "permission_id": question["permission_id"]}
+        client("submit", text="duplicate", error="Rat owner is busy")
+        client("select_permission", **selection, option_id="invented", error="Unknown permission option")
+        client("select_permission", **{**selection, "turn_id": old_turn}, option_id="allow-fixture",
+               error="No matching active turn")
+        assert "permission:live:selected" not in audit.read_text()
+        assert client("select_permission", **selection, option_id="allow-fixture") == {"queued": True}
+        assert client("replay", cursor=2) == {
+            "cursor": 3, "turns": [
+                {"prompt": "permission fixture", "reply": "before permission; after permission"},
+            ],
+        }
+        completed = client("events", turn_id=approval["id"], cursor=approval["cursor"])["turn"]
+        assert completed["stop_reason"] == "end_turn" and not completed["active"]
+        assert completed["permissions"] == [] and completed["events"] == [
+            {"kind": "tool_call_update", "tool_call_id": "fixture-tool", "title": None,
+             "status": "completed"},
+            {"kind": "assistant_text", "text": "after permission"},
+        ]
+        with connect("submit", text="stop fixture") as stream:
+            turn = until(pending_turn)
+            client("stop", turn_id=approval["id"], error="No matching active turn")
+            client("select_permission", **selection, option_id="allow-fixture",
+                   error="No matching active turn")
+            assert client("stop", turn_id=turn["id"]) == {"queued": True}
+            stopping = client("events", turn_id=turn["id"], cursor=turn["cursor"])["turn"]
+            assert stopping["active"] and stopping["stopping"]
+            assert stopping["stop_reason"] is None and stopping["permissions"] == []
+            client("select_permission", turn_id=turn["id"],
+                   permission_id=turn["permissions"][0]["permission_id"], option_id="allow-fixture",
+                   error="No matching active turn")
+            (root / "confirm-stop").touch()
+            assert receive(stream) == {"error": "ACP turn cancelled"}
+        stopped = client("events", turn_id=turn["id"], cursor=turn["cursor"])["turn"]
+        assert stopped["stop_reason"] == "cancelled" and not stopped["active"] and not stopped["stopping"]
+        assert stopped["permissions"] == [] and stopped["events"] == []
+        assert client("replay", cursor=3) == {
+            "cursor": 4, "turns": [{"prompt": "stop fixture", "reply": "before permission; "}],
+        }
+        assert client("submit", text="after stop") == {"cursor": 5}
         lines = audit.read_text().splitlines()
         assert lines == [
             "spawn:lifecycle", "initialize:1", "session/new", "session/prompt:saved-acp-session:one",
             "spawn:lifecycle", "initialize:1", "session/resume:saved-acp-session",
             "session/prompt:saved-acp-session:two",
+            "session/prompt:saved-acp-session:permission fixture", "permission:foreign:cancelled",
+            "permission:live:selected:allow-fixture",
+            "session/prompt:saved-acp-session:stop fixture", "permission:foreign:cancelled",
+            "session/cancel:saved-acp-session", "permission:live:cancelled",
+            "session/prompt:saved-acp-session:after stop",
         ], lines
         print(("Real isolated Rex" if real else "Hosted Rex fixture") + " ACP audit: " + " | ".join(lines))
     finally:
