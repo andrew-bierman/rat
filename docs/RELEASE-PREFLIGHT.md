@@ -22,7 +22,7 @@ Compare the version fields with [the source plist](../scripts/Info.plist). Expec
 ## Verify the candidate
 
 - Run `./scripts/test-setup.sh` for the setup control flow, `swift test -Xswiftc -warnings-as-errors` for Swift, and `./scripts/smoke-packaged-hook.sh` for the packaged hook. The latter two build local artifacts.
-- Verify the standalone Codex bridge in a disposable real Rex pane using the [README steps](../README.md#connect-a-codex-conversation). Record transcript, send, and reopen behavior.
+- Verify the standalone Codex bridge in a disposable real Rex pane using the [optional legacy bridge steps](../README.md#optional-legacy-codex-bridge). Record transcript, send, and reopen behavior.
 - Qualify the separate ACP path with the [disposable Rex owner fixture](../rust/rat-core/README.md). Track the SwiftUI, HTML, and native panel acceptance gates independently. Record which paths passed on the candidate. [Agent adapter and release gates](AGENT-ADAPTERS.md#release-gates)
 
 ## Inspect a future distribution candidate

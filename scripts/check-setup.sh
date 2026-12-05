@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 set -u
 
-if [[ $# -gt 1 ]]; then
-  printf 'Usage: %s [--in-rex]\n' "${0##*/}" >&2
-  exit 2
-fi
-case ${1-} in
-  '') require_pane=0 ;;
-  --in-rex) require_pane=1 ;;
-  *) printf 'Usage: %s [--in-rex]\n' "${0##*/}" >&2; exit 2 ;;
-esac
+require_pane=0
+legacy_codex=0
+for option in "$@"; do
+  case $option in
+    --in-rex) require_pane=1 ;;
+    --legacy-codex) legacy_codex=1 ;;
+    *) printf 'Usage: %s [--in-rex] [--legacy-codex]\n' "${0##*/}" >&2; exit 2 ;;
+  esac
+done
 
 errors=0
 missing() {
@@ -39,12 +39,14 @@ else
   missing 'working Swift 5.9 or later'
 fi
 
-if codex_version=$(codex --version 2>/dev/null) &&
-  [[ $codex_version =~ ^codex-cli[[:space:]]([0-9]+)\.([0-9]+)\.([0-9]+) ]] &&
-  (( BASH_REMATCH[1] > 0 || BASH_REMATCH[2] >= 166 )); then
-  printf 'OK      %s\n' "$codex_version"
-else
-  missing 'Codex CLI 0.166 or later'
+if [[ $legacy_codex -eq 1 ]]; then
+  if codex_version=$(codex --version 2>/dev/null) &&
+    [[ $codex_version =~ ^codex-cli[[:space:]]([0-9]+)\.([0-9]+)\.([0-9]+) ]] &&
+    (( BASH_REMATCH[1] > 0 || BASH_REMATCH[2] >= 166 )); then
+    printf 'OK      %s\n' "$codex_version"
+  else
+    missing 'Codex CLI 0.166 or later'
+  fi
 fi
 
 if [[ -n ${RAT_REX:-} ]]; then

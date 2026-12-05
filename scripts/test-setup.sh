@@ -8,7 +8,6 @@ checkout="$fixture/checkout with spaces"
 mkdir -p "$checkout/scripts" "$fixture/bin"
 cp scripts/{setup,check-setup,build-app}.sh "$checkout/scripts/"
 export RAT_SETUP_TRACE="$fixture/trace"
-export PATH="$fixture/bin:$PATH"
 unset RAT_REX REX_BLOCK
 
 cat > "$fixture/bin/fake-tool" <<'TOOL'
@@ -31,7 +30,11 @@ case ${0##*/} in
 esac
 TOOL
 chmod +x "$fixture/bin/fake-tool"
-for tool in uname sw_vers xcode-select swift codex rex open; do
+for tool in bash cat dirname env grep ln mkdir rm unlink; do
+  ln -s "$(type -P "$tool")" "$fixture/bin/$tool"
+done
+export PATH="$fixture/bin"
+for tool in uname sw_vers xcode-select swift rex open; do
   ln -s fake-tool "$fixture/bin/$tool"
 done
 
@@ -52,7 +55,12 @@ expect 2 'Usage:' scripts/setup.sh --open extra
 expect 1 'requires macOS' env FAKE_OS=Linux scripts/setup.sh --open
 expect 1 'selected Apple developer tools' env FAKE_TOOLS=0 scripts/setup.sh --open
 expect 1 'Swift 5.9 or later' env FAKE_SWIFT=5.8 scripts/setup.sh --open
-expect 1 'Codex CLI 0.166 or later' env FAKE_CODEX=0.165.9 scripts/setup.sh --open
+if command -v codex >/dev/null; then
+  printf 'Expected Codex to be absent from the fixture PATH.\n' >&2
+  exit 1
+fi
+expect 0 'OK      Rex CLI' scripts/check-setup.sh
+expect 1 'Codex CLI 0.166 or later' scripts/check-setup.sh --legacy-codex
 expect 1 'Rex CLI with whoami' env RAT_REX=/missing/rex scripts/setup.sh --open
 expect 1 'live Rex pane' env REX_BLOCK=fixture scripts/check-setup.sh --in-rex
 ln -s "$fixture" dist
@@ -74,4 +82,8 @@ expect 0 'OK      Rex CLI' scripts/setup.sh
 : > "$RAT_SETUP_TRACE"
 expect 0 'OK      Rex CLI' scripts/setup.sh --open
 [[ $(cat "$RAT_SETUP_TRACE") == "packaged"$'\n'"open $checkout/dist/Rat.app" ]]
+ln -s fake-tool "$fixture/bin/codex"
+expect 1 'Codex CLI 0.166 or later' env FAKE_CODEX=0.165.9 scripts/check-setup.sh --legacy-codex
+expect 0 'OK      codex-cli 0.166.0' scripts/check-setup.sh --legacy-codex
+expect 1 'live Rex pane' env REX_BLOCK=fixture scripts/check-setup.sh --legacy-codex --in-rex
 printf 'Setup checks passed.\n'

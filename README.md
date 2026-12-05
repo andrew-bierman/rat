@@ -2,13 +2,7 @@
 
 **Native Mac chat for coding agents in Rex.**
 
-Rat opens a SwiftUI chat window for a Codex conversation you started in a local Rex pane. Read the transcript or send a reply to the same running Codex session. Keep the original pane for approvals, slash commands, and live tool output. Closing Rat leaves Codex running. After the original pane closes, saved conversations remain available for reading.
-
-| Path | Status |
-| --- | --- |
-| Standalone Mac app with the Codex bridge | Working. Bind an existing Codex conversation from a local Rex pane. |
-| ACP session owner in Rex | Verified in disposable Rex with an ACP fixture covering independent clients, competing owner rejection, and exact session resume. The Rust owner runs separately from the standalone app. See the [Rex owner fixture](rust/rat-core/README.md). |
-| Live SwiftUI and HTML views on ACP, and native Rex panels | Experimental. See the [host acceptance gates](docs/AGENT-ADAPTERS.md#release-gates) and the [Mac sample window](docs/NATIVE-PREVIEW.md). |
+Rat is the chat UI. Rex owns the terminal and session lifecycle, and ACP handles structured agent sessions.
 
 ## Build from a Mac checkout
 
@@ -18,11 +12,21 @@ From the root of your local clone, run:
 ./scripts/setup.sh
 ```
 
-Use `./scripts/setup.sh --open` to also open the verified local bundle. Setup checks for macOS 14 or later, Apple developer tools with Swift 5.9 or later, Codex CLI 0.166 or later, and a local Rex CLI. It packages and verifies an ad-hoc signed `dist/Rat.app` and keeps build output in `.build/` and `dist/`. Use `./scripts/check-setup.sh` for prerequisite checks alone.
+Use `./scripts/setup.sh --open` to also open the verified local bundle. Setup checks for macOS 14 or later, Apple developer tools with Swift 5.9 or later, and a local Rex CLI. It packages and verifies an ad-hoc signed `dist/Rat.app` and keeps build output in `.build/` and `dist/`. Use `./scripts/check-setup.sh` for prerequisite checks alone. Codex and its hooks are only needed for the optional legacy bridge.
 
-### Connect a Codex conversation
+## Session support
 
-The bridge uses two Codex hook entries. Add them manually if you want to connect Codex.
+| Path | Status |
+| --- | --- |
+| ACP session owner in Rex | Verified in disposable Rex with an ACP fixture covering independent clients, competing owner rejection, and exact session resume. The Rust owner runs separately from the standalone app. See the [Rex owner fixture](rust/rat-core/README.md). |
+| Live SwiftUI and HTML views on ACP, and native Rex panels | Experimental. The local build does not provide a live ACP GUI. See the [host acceptance gates](docs/AGENT-ADAPTERS.md#release-gates) and the [Mac sample window](docs/NATIVE-PREVIEW.md). |
+| Legacy Codex bridge | Optional. The standalone app can open, read, and reply to an existing Codex conversation in a local Rex pane. |
+
+## Optional legacy Codex bridge
+
+Use this fallback to bind an existing Codex conversation in Rex. Run `./scripts/check-setup.sh --legacy-codex` to check for Codex CLI 0.166 or later. Add `--in-rex` to also verify the current Rex pane.
+
+The bridge uses two Codex hook entries, which you add manually. Closing Rat leaves Codex running. Use the original pane for approvals, slash commands, and live tool output.
 
 1. In the Rat checkout, run `printf '%s\n' "$PWD/dist/Rat.app/Contents/MacOS/Rat"` and copy the absolute path.
 2. In `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), **append** the Rat command to both existing hook arrays. Keep all other entries. Replace the sample path below; keep its shell quotes if it contains spaces.
