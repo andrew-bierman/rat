@@ -1,5 +1,7 @@
 # Rat Rust session proof
 
+This design record describes the original prototype. See the [owner reference](../rust/rat-core/README.md) and [native ACP guide](NATIVE-ACP.md) for the current implementation.
+
 Rat’s next normal entry point is **New Rat Chat**. The launcher should own one Rex session, one originating agent pane, and one ACP agent instance. It should register the Rex IDs and the returned ACP session ID before exposing the chat. SwiftUI and the HTML pane should attach to that same Rust owner through a local transport. Closing either view should only detach it. The existing Codex hook remains an optional import path for an already running terminal agent.
 
 ## Runnable slice
