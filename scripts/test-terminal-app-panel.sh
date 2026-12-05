@@ -110,6 +110,15 @@ expect_blocked() {
 
 extra_tab=$(rx window new -s "$sid" OtherLogicallyPossibleTab --shell=none --json -- /bin/sleep 120)
 other_anchor=$(jq -er '.block_ids[0]' <<< "$extra_tab")
+other_window=$(jq -er '.window_id' <<< "$extra_tab")
+marker="Rat-GUI-$(uuidgen)"
+rx window rename -s "$sid" "$other_window" "$marker"
+rx window focus -s "$sid" "$other_window"
+rx session inspect "$sid" --json | jq -e --arg window "$other_window" --arg block "$other_anchor" --arg marker "$marker" '
+  .active_window_id == $window and
+  ([.windows[] | select(.label == $marker) | [.window_id, .focused_block_id]] == [[$window, $block]])
+' >/dev/null
+echo "PASS: selected logical tab carried the unique disposable marker and exact focused block"
 expect_blocked "$sid" "$anchor" new
 expect_blocked "$sid" "$other_anchor" reopen owner=exact-owner session=session:exact block=block:exact 'acp=acp id & literal'
 [[ ! -e $root/host-was-started ]]
