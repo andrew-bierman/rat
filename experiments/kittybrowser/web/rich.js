@@ -117,6 +117,7 @@ function renderBlock(parent, entry) {
     if (!dimensions || dimensions.some((size) => size < 1 || size > 4096)) return note("Image unavailable");
     const image = document.createElement("img");
     image.alt = entry.source === "user" ? "Attached image" : "Agent image";
+    [image.width, image.height] = dimensions;
     image.src = "data:" + block.mimeType + ";base64," + block.data;
     parent.append(image);
   } else if (block.type === "resource_link") {
