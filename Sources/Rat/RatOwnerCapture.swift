@@ -27,12 +27,13 @@ enum RatOwnerCapture {
                 guard let identity = available.first(where: {
                     $0.directory == arguments[0] && $0.location.sessionID == arguments[1] &&
                         $0.location.blockID == arguments[2] && $0.acpSessionID == arguments[3]
-                }), let turn = try await client.events(identity), turn.active, !turn.permissions.isEmpty else {
+                }) else {
                     throw OwnerError.mismatch
                 }
-                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 830, height: 575),
+                let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 760, height: 452),
                                       styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
                 window.title = "Rat · Rex ACP Fixture"
+                window.appearance = NSAppearance(named: .aqua)
                 window.tabbingMode = .disallowed
                 window.contentView = NSHostingView(rootView:
                     NavigationStack {
@@ -42,6 +43,8 @@ enum RatOwnerCapture {
                 window.center()
                 window.makeKeyAndOrderFront(nil)
                 app.activate()
+                FileHandle.standardOutput.write(Data("Fixture window opened\n".utf8))
+                let turn = try await waitForPermission(client: client, identity: identity)
                 try await Task.sleep(for: .seconds(1))
                 guard window.windowNumber > 0, window.isVisible,
                       let current = try await client.events(identity, turnID: turn.id, cursor: turn.cursor),
@@ -63,6 +66,14 @@ enum RatOwnerCapture {
             }
         }
         app.run()
+    }
+
+    private static func waitForPermission(client: OwnerClient, identity: OwnerIdentity) async throws -> OwnerTurnPage {
+        for _ in 0..<40 {
+            if let page = try await client.events(identity), page.active, !page.permissions.isEmpty { return page }
+            try await Task.sleep(for: .milliseconds(200))
+        }
+        throw OwnerError.expiredTurn
     }
 }
 #endif

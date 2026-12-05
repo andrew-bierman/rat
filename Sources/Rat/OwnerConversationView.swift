@@ -24,20 +24,25 @@ struct OwnerConversationView: View {
     private var active: Bool { page?.active == true }
     private var stopping: Bool { active && (requestedStop || page?.stopping == true) }
 
+    private var permission: OwnerPermission? {
+        guard connected, !stopping, active else { return nil }
+        return page?.permissions.first
+    }
+
     private var status: String? {
         if let connectionStatus { return connectionStatus }
         if let actionStatus { return actionStatus }
         if page?.stopReason == "cancelled", !drafts.isSending(for: identity) { return "Stopped." }
         if stopping { return "Waiting for the agent to stop…" }
-        if active, page?.permissions.contains(where: { !pendingPermissions.contains($0.id) }) == true {
-            return "Choose a permission option."
-        }
+        if let permission, !pendingPermissions.contains(permission.id) { return nil }
         if active || drafts.isSending(for: identity) { return "Waiting for the agent…" }
         return historyStatus ?? (turns == nil ? "Connecting to Rex…" : nil)
     }
 
     private var content: ConversationContent {
         let sendAction: (() -> Void)? = connected && !unsupported ? { self.send() } : nil
+        let activePage = active ? page : nil
+        let stopAction: (() -> Void)? = activePage.map { page in { self.stop(turnID: page.id) } }
         return ConversationContent(
             turns: turns,
             draft: SwiftUI.Binding(
@@ -47,66 +52,92 @@ struct OwnerConversationView: View {
             status: status,
             sending: active || loadingHistory || historyNeeded || drafts.isSending(for: identity),
             streaming: active ? live.streamingMessage : nil,
+            activity: activePage.map { AnyView(activity(for: $0)) },
+            permissionID: permission?.id,
+            stop: stopAction,
+            stopDisabled: !connected || stopping,
             send: sendAction
         )
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            content
-            if let page, page.active {
-                interactions(page)
+        content
+            .navigationTitle("ACP Conversation")
+            .task {
+                while !Task.isCancelled {
+                    await refresh()
+                    try? await Task.sleep(for: active || drafts.isSending(for: identity) ? .milliseconds(350) : .seconds(1))
+                }
             }
-        }
-        .navigationTitle("ACP Conversation")
-        .navigationSubtitle(identity.location.blockID)
-        .task {
-            while !Task.isCancelled {
-                await refresh()
-                try? await Task.sleep(for: active || drafts.isSending(for: identity) ? .milliseconds(350) : .seconds(1))
+            .toolbar {
+                Button("Open in Rex", systemImage: "terminal", action: focusOwner)
+                    .help("Rex session \(identity.location.sessionID), block \(identity.location.blockID)")
             }
-        }
-        .toolbar {
-            Button("Open Terminal", systemImage: "terminal", action: focusOwner)
-        }
     }
 
-    private func interactions(_ page: OwnerTurnPage) -> some View {
-        ViewThatFits(in: .vertical) {
-            interactionControls(page).fixedSize(horizontal: false, vertical: true)
-            ScrollView { interactionControls(page) }
-        }
-        .frame(maxHeight: 205)
-        .background(.bar)
-    }
-
-    private func interactionControls(_ page: OwnerTurnPage) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
+    private func activity(for page: OwnerTurnPage) -> some View {
+        let permission = permission
+        return VStack(alignment: .leading, spacing: 10) {
             if live.truncated {
-                Text("Showing the latest live text.").foregroundStyle(.secondary)
+                Text("Showing the latest live text.")
             }
-            ForEach(live.tools) { tool in
+            ForEach(live.tools.filter { $0.id != permission?.toolCall.toolCallId }) { tool in
                 LabeledContent(tool.title ?? "Tool", value: tool.status?.replacingOccurrences(of: "_", with: " ") ?? "")
                     .lineLimit(2)
             }
-            if connected && !stopping {
-                ForEach(page.permissions) { permission in
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(permission.toolCall.title ?? "Tool permission").fontWeight(.semibold)
-                        ForEach(permission.options) { option in
-                            Button(option.name) { select(option, permission: permission, turnID: page.id) }
-                                .disabled(pendingPermissions.contains(permission.id))
-                        }
-                    }
-                }
+            if let permission {
+                approvalCard(permission, turnID: page.id)
             }
-            Button("Stop", systemImage: "stop") { stop(turnID: page.id) }
-                .disabled(!connected || stopping)
         }
         .font(.callout)
+        .foregroundStyle(.secondary)
+    }
+
+    private func approvalCard(_ permission: OwnerPermission, turnID: String) -> some View {
+        let title = permission.toolCall.title ?? "Tool access"
+        let options = permission.options.filter { !isAllow($0) } + permission.options.filter(isAllow)
+        return VStack(alignment: .leading, spacing: 10) {
+            Label {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Permission requested")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    Text(title)
+                }
+            } icon: {
+                Image(systemName: "hand.raised").accessibilityHidden(true)
+            }
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 8) {
+                    Spacer(minLength: 0)
+                    approvalButtons(options, permission: permission, title: title, turnID: turnID)
+                }
+                VStack(alignment: .trailing, spacing: 6) {
+                    approvalButtons(options, permission: permission, title: title, turnID: turnID)
+                }
+                .frame(maxWidth: .infinity, alignment: .trailing)
+            }
+            .disabled(pendingPermissions.contains(permission.id))
+        }
         .padding(12)
-        .frame(maxWidth: 620, alignment: .leading)
-        .frame(maxWidth: .infinity)
+        .background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+    }
+
+    private func isAllow(_ option: OwnerPermission.Option) -> Bool {
+        option.kind == "allow_once" || option.kind == "allow_always"
+    }
+
+    private func approvalButtons(_ options: [OwnerPermission.Option], permission: OwnerPermission,
+                                 title: String, turnID: String) -> some View {
+        ForEach(options) { option in
+            let button = Button(option.name) { select(option, permission: permission, turnID: turnID) }
+                .accessibilityLabel("\(option.name) for \(title)")
+            if isAllow(option) {
+                button.buttonStyle(.borderedProminent)
+            } else {
+                button.buttonStyle(.bordered)
+            }
+        }
     }
 
     private func focusOwner() {
