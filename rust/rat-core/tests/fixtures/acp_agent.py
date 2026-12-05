@@ -25,13 +25,13 @@ with open(audit_path, "a", encoding="utf-8", buffering=1) as audit:
             send({"id": key, "result": {"protocolVersion": 1, "agentCapabilities": caps}})
         elif method == "session/new":
             audit.write("session/new\n")
-            assert mode == "create" and not active and params["cwd"] == cwd
+            assert mode in {"create", "lifecycle"} and not active and params["cwd"] == cwd
             active = True
             send({"id": key, "result": {"sessionId": session_id}})
         elif method == "session/resume":
             audit.write(f"session/resume:{params['sessionId']}\n")
             assert params["sessionId"] == session_id and params["cwd"] == cwd
-            assert not active and mode in {"resume", "reject"}
+            assert not active and mode in {"resume", "reject", "lifecycle"}
             if mode == "reject":
                 send({"id": key, "error": {"code": -32002, "message": "Unknown session"}})
             else:
