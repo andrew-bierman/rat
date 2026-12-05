@@ -1,0 +1,127 @@
+diff --git a/Sources/terminal-app/DedicatedApplication.swift b/Sources/terminal-app/DedicatedApplication.swift
+new file mode 100644
+index 0000000..c13c292
+--- /dev/null
++++ b/Sources/terminal-app/DedicatedApplication.swift
+@@ -0,0 +1,53 @@
++import AppKit
++import Foundation
++
++enum DedicatedApplication {
++    struct CandidateWindow {
++        let id: CGWindowID
++        let pid: pid_t?
++        let layer: Int
++        let title: String?
++    }
++
++    enum LaunchError: LocalizedError {
++        case invalidBundle, unexpectedInstance, ambiguousWindow
++
++        var errorDescription: String? {
++            switch self {
++            case .invalidBundle: return "Expected an absolute path to an application bundle."
++            case .unexpectedInstance: return "Launch Services did not return a fresh process for the requested bundle."
++            case .ambiguousWindow: return "More than one window has the requested exact title."
++            }
++        }
++    }
++
++    static func exactWindowID(for pid: pid_t, title: String, candidates: [CandidateWindow]) throws -> CGWindowID? {
++        let matching = candidates.filter { $0.pid == pid && $0.layer == 0 && $0.title == title }
++        guard matching.count <= 1 else { throw LaunchError.ambiguousWindow }
++        return matching.first?.id
++    }
++
++    @MainActor
++    static func launch(path: String, arguments: [String], hidden: Bool) async throws -> NSRunningApplication {
++        guard path.hasPrefix("/") else { throw LaunchError.invalidBundle }
++        let url = URL(fileURLWithPath: path).resolvingSymlinksInPath()
++        guard url.pathExtension == "app", let identifier = Bundle(url: url)?.bundleIdentifier else {
++            throw LaunchError.invalidBundle
++        }
++        let existing = Set(NSRunningApplication.runningApplications(withBundleIdentifier: identifier).map(\.processIdentifier))
++        let configuration = NSWorkspace.OpenConfiguration()
++        configuration.createsNewApplicationInstance = true
++        configuration.allowsRunningApplicationSubstitution = false
++        configuration.promptsUserIfNeeded = false
++        configuration.addsToRecentItems = false
++        configuration.activates = false
++        configuration.hides = hidden
++        configuration.arguments = arguments
++        let app = try await NSWorkspace.shared.openApplication(at: url, configuration: configuration)
++        guard app.processIdentifier > 0, app.bundleIdentifier == identifier, app.bundleURL?.resolvingSymlinksInPath().path == url.path,
++              !existing.contains(app.processIdentifier) else {
++            throw LaunchError.unexpectedInstance
++        }
++        return app
++    }
++}
+diff --git a/Sources/terminal-app/WindowTarget.swift b/Sources/terminal-app/WindowTarget.swift
+index 723dd7b..eaef6df 100644
+--- a/Sources/terminal-app/WindowTarget.swift
++++ b/Sources/terminal-app/WindowTarget.swift
+@@ -296 +296,2 @@ final class WindowTarget {
+-    static func find(pid: pid_t, title: String? = nil, preferNewSince existing: Set<CGWindowID>? = nil) async throws -> WindowTarget {
++    static func find(pid: pid_t, title: String? = nil, preferNewSince existing: Set<CGWindowID>? = nil,
++                     exactTitle: Bool = false) async throws -> WindowTarget {
+@@ -301,5 +302,15 @@ final class WindowTarget {
+-            let windows = content.windows
+-                .filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
+-                .filter { title != nil || !isOpenSavePanelFrame($0.frame, title: $0.title) }
+-                .filter { title == nil || ($0.title ?? "").localizedCaseInsensitiveContains(title!) }
+-                .sorted { score($0) > score($1) }
++            let windows: [SCWindow]
++            if exactTitle, let title {
++                let candidates = content.windows.map {
++                    DedicatedApplication.CandidateWindow(id: $0.windowID, pid: $0.owningApplication?.processID,
++                                                         layer: $0.windowLayer, title: $0.title)
++                }
++                let exact = try DedicatedApplication.exactWindowID(for: pid, title: title, candidates: candidates)
++                windows = content.windows.filter { $0.windowID == exact }
++            } else {
++                windows = content.windows
++                    .filter { $0.owningApplication?.processID == pid && $0.windowLayer == 0 }
++                    .filter { title != nil || !isOpenSavePanelFrame($0.frame, title: $0.title) }
++                    .filter { title == nil || ($0.title ?? "").localizedCaseInsensitiveContains(title!) }
++                    .sorted { score($0) > score($1) }
++            }
+@@ -307 +318 @@ final class WindowTarget {
+-            if asked > 0 || existing != nil {
++            if !exactTitle, asked > 0 || existing != nil {
+@@ -385 +396,2 @@ func resolveApp(
+-    appArgs: [String] = []
++    appArgs: [String] = [],
++    newInstance: Bool = false
+@@ -386,0 +399,4 @@ func resolveApp(
++    if newInstance {
++        let app = try await DedicatedApplication.launch(path: query, arguments: appArgs, hidden: launchHidden)
++        return (app, true, nil)
++    }
+diff --git a/Sources/terminal-app/main.swift b/Sources/terminal-app/main.swift
+index d210081..14df642 100644
+--- a/Sources/terminal-app/main.swift
++++ b/Sources/terminal-app/main.swift
+@@ -31,0 +32 @@ struct Options {
++    var newInstance = false
+@@ -50,0 +52 @@ func parseOptions() -> Options {
++        case "--new-instance": o.newInstance = true
+@@ -78,0 +81 @@ func usage(_ code: Int32) -> Never {
++      --new-instance         launch the absolute path to a new app instance; requires --window
+@@ -174,0 +178,5 @@ Task {
++        if options.newInstance {
++            guard name.hasPrefix("/"), name.hasSuffix(".app"), let title = options.window, !title.isEmpty else {
++                throw AppError("--new-instance requires an absolute .app path and a nonempty --window")
++            }
++        }
+@@ -189,2 +197,2 @@ Task {
+-            let resolved = try await resolveApp(name, launchHidden: false, appArgs: options.appArgs)
+-            let target = try await WindowTarget.find(pid: resolved.app.processIdentifier, title: options.window, preferNewSince: resolved.existingWindows)
++            let resolved = try await resolveApp(name, launchHidden: false, appArgs: options.appArgs, newInstance: options.newInstance)
++            let target = try await WindowTarget.find(pid: resolved.app.processIdentifier, title: options.window, preferNewSince: resolved.existingWindows, exactTitle: options.newInstance)
+@@ -219 +227 @@ Task {
+-            let resolved = try await resolveApp(name, launchHidden: true, appArgs: options.appArgs)
++            let resolved = try await resolveApp(name, launchHidden: true, appArgs: options.appArgs, newInstance: options.newInstance)
+@@ -223 +231 @@ Task {
+-                target = try await WindowTarget.find(pid: resolved.app.processIdentifier, title: options.window, preferNewSince: resolved.existingWindows)
++                target = try await WindowTarget.find(pid: resolved.app.processIdentifier, title: options.window, preferNewSince: resolved.existingWindows, exactTitle: options.newInstance)

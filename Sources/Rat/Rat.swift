@@ -8,6 +8,7 @@ import SwiftUI
 @MainActor
 enum Rat {
     static func main() {
+        if RatTerminalApp.handle(Array(CommandLine.arguments.dropFirst())) { return }
         if CommandLine.arguments.dropFirst().first == "bind-codex" {
             // Observational hook. Never interfere with an agent turn.
             try? CodexHook.collect(FileHandle.standardInput.readDataToEndOfFile(),
