@@ -27,6 +27,10 @@ enum Rat {
             return
         }
         #if DEBUG
+        if CommandLine.arguments.dropFirst().first == "render-owner-fixture" {
+            RatOwnerCapture.run(Array(CommandLine.arguments.dropFirst(2)))
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "render-sample" {
             do {
                 try RatSample.capture(arguments: Array(CommandLine.arguments.dropFirst(2)))
@@ -156,12 +160,12 @@ private struct ConversationPicker: View {
         if case .owner(let selected) = selection, !identities.contains(selected) {
             identities.append(selected)
         }
-        return identities.map { identity in
-            ConversationRow(id: .owner(identity), title: "ACP Conversation",
-                            subtitle: "\(identity.name) · \(identity.acpSessionID)")
-        } + bindings.map { binding in
-            ConversationRow(id: .codex(binding), title: "Codex",
-                            subtitle: "\(binding.session) · \(binding.pane)")
+        return identities.enumerated().map { index, identity in
+            ConversationRow(id: .owner(identity), title: "ACP Conversation \(index + 1)",
+                            detailHelp: "\(identity.location.sessionID) · \(identity.location.blockID)")
+        } + bindings.enumerated().map { index, binding in
+            ConversationRow(id: .codex(binding), title: "Codex Conversation \(index + 1)",
+                            detailHelp: "\(binding.session) · \(binding.pane)")
         }
     }
 
@@ -264,7 +268,6 @@ private struct ConversationView: View {
             send: send
         )
         .navigationTitle("Codex")
-        .navigationSubtitle(conversation.binding.pane)
         .task {
             while !Task.isCancelled {
                 await reload()
@@ -284,6 +287,7 @@ private struct ConversationView: View {
                     }
                 }
             }
+            .help("Rex session \(binding.session), block \(binding.pane)")
         }
     }
 

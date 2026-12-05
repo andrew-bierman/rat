@@ -1,6 +1,6 @@
 # Native ACP conversations in Rat
 
-Rat can present a conversation hosted by the reviewed `rat-rex-owner` binary in a local Rex terminal. In **Rex Conversations**, choose an ACP conversation to resume reading and sending from the same owner. **Open Terminal** focuses its Rex block. ACP conversations need no Codex hook or manual binding.
+Rat can present a conversation hosted by the reviewed `rat-rex-owner` binary in a local Rex terminal. In **Rex Conversations**, choose an ACP conversation to resume reading and sending from the same owner. **Open in Rex** focuses its Rex block. ACP conversations need no Codex hook or manual binding.
 
 Rat discovers live owners in direct child directories of its private owner root. It checks the owner directory, Rex Unix endpoint, host, session, block, and ACP session ID before replaying or sending. If the owner goes away while a conversation is open, Rat keeps the messages it has loaded available to read. **Resume** retries that identity. Closing Rat leaves the Rex owner running.
 
@@ -23,7 +23,7 @@ For manual launches, the same settings are available as environment variables.
 
 Click **New Conversation** or press **Command-N**. Rat launches the configured owner in a new native Rex session and selects it once the owner reports the exact session and block Rex returned. Rex starts the owner, and the Rust owner starts the ACP agent. The launch passes argument strings directly. Keep credentials out of the arguments because the Rust owner saves them in its local launch configuration. The agent uses the Rex server's environment, with the selected Rex CLI directory and system directories on its PATH.
 
-The Codex sidebar, hook, and pane links continue to work. The ACP view shows completed turns. Live updates, tool and permission interactions, Stop, and questions are outside this SwiftUI slice. The Rust owner’s interaction protocol is tracked separately. If a send cannot be confirmed, check the replayed conversation before submitting again.
+The Codex sidebar, hook, and pane links continue to work. The ACP view shows the active assistant text and tool status. Choose an offered option in the approval card above the composer. During an active turn, **Stop** replaces **Send** and shows **Stopped** after the owner confirms cancellation. If the owner lacks live interaction support, **Open in Rex** focuses the original Rex block. General questionnaires are outside the owner's current protocol. If a send cannot be confirmed, check the replayed conversation before submitting again.
 
 ## Disposable native Rex test
 
@@ -35,4 +35,12 @@ RAT_TEST_PYTHON="$(command -v python3)" \
 swift test -Xswiftc -warnings-as-errors
 ```
 
-The test starts a disposable Rex server on a private Unix socket with an empty config and temporary home. It uses the reviewed Rust owner and the deterministic ACP fixture. Its audit checks that New and a second presenter use one agent, and that substituted or closed identities never receive a prompt. Without `RAT_TEST_OWNER`, the native fixture is skipped and the other Swift tests run as usual.
+The test starts a disposable Rex server on a private Unix socket with an empty config and temporary home. It uses the reviewed Rust owner and the deterministic ACP fixture. Its audit checks that New and a second presenter use one agent, that substituted or closed identities never receive a prompt, and that an explicit choice and Stop settle through the owner. The permission pause crosses the former client reply deadline. Without `RAT_TEST_OWNER`, the native fixture is skipped and the other Swift tests run as usual.
+
+For visual verification, the DEBUG executable accepts
+`render-owner-fixture <owner-directory> <session-id> <block-id> <acp-id> <output-png>`.
+Set an explicit disposable `RAT_OWNER_ROOT` and `RAT_OWNER_REX_ENDPOINT` under
+`/private/tmp`. Start the deterministic fixture in Rex and leave a permission
+pending before invoking the command, or trigger one while the window is open. It attaches to that exact identity, uses
+the native detail view, and captures only its own window if screen capture is
+already allowed.

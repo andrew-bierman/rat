@@ -5,7 +5,8 @@ import SwiftUI
 struct ConversationRow<ID: Hashable>: Identifiable {
     let id: ID
     let title: String
-    let subtitle: String
+    var subtitle: String? = nil
+    var detailHelp: String? = nil
 }
 
 struct ConversationSplit<ID: Hashable, Detail: View>: View {
@@ -22,9 +23,11 @@ struct ConversationSplit<ID: Hashable, Detail: View>: View {
                         Label {
                             VStack(alignment: .leading, spacing: 3) {
                                 Text(row.title)
-                                Text(row.subtitle)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
+                                if let subtitle = row.subtitle {
+                                    Text(subtitle)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
                             }
                             .lineLimit(1)
                             .padding(.vertical, 3)
@@ -32,7 +35,7 @@ struct ConversationSplit<ID: Hashable, Detail: View>: View {
                             Image(systemName: "bubble.left")
                         }
                         .tag(row.id)
-                        .help(row.subtitle)
+                        .help(row.detailHelp ?? row.subtitle ?? row.title)
                     }
                 }
             }
@@ -64,6 +67,11 @@ struct ConversationContent: View {
     var status: String?
     var sending = false
     var assistantName = "Agent"
+    var streaming: Turn?
+    var activity: AnyView?
+    var permissionID: UInt64?
+    var stop: (() -> Void)?
+    var stopDisabled = false
     var send: (() -> Void)?
 
     var body: some View {
@@ -74,14 +82,24 @@ struct ConversationContent: View {
                         ForEach(turns ?? []) { turn in
                             message(for: turn)
                         }
+                        if let streaming { message(for: streaming) }
+                        activity
                         Color.clear.frame(height: 1).id("latest")
                     }
                     .frame(maxWidth: 620)
                     .padding(.horizontal, 28)
-                    .padding(.vertical, 24)
+                    .padding(.top, 24)
+                    .padding(.bottom, activity == nil ? 24 : 0)
                     .frame(maxWidth: .infinity)
                 }
+                .defaultScrollAnchor(activity == nil ? nil : .bottom)
                 .onChange(of: turns?.count) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
+                .onChange(of: permissionID) { _, id in
+                    if id != nil { proxy.scrollTo("latest", anchor: .bottom) }
+                }
+                .onChange(of: streaming?.text) { _, text in
+                    if text != nil { proxy.scrollTo("latest", anchor: .bottom) }
+                }
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {
@@ -93,10 +111,17 @@ struct ConversationContent: View {
                         .textFieldStyle(.roundedBorder)
                         .lineLimit(1...6)
                         .disabled(send == nil)
-                    Button("Send", systemImage: "arrow.up") { send?() }
-                        .buttonStyle(.borderedProminent)
-                        .disabled(send == nil || sending || turns == nil ||
-                                  draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    if let stop {
+                        Button("Stop", systemImage: "stop.fill", action: stop)
+                            .buttonStyle(.bordered)
+                            .accessibilityLabel("Stop response")
+                            .disabled(stopDisabled)
+                    } else {
+                        Button("Send", systemImage: "arrow.up") { send?() }
+                            .buttonStyle(.borderedProminent)
+                            .disabled(send == nil || sending || turns == nil ||
+                                      draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    }
                 }
             }
             .frame(maxWidth: 620)
