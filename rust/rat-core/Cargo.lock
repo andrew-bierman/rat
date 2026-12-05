@@ -872,6 +872,8 @@ version = "0.1.0"
 dependencies = [
  "agent-client-protocol",
  "futures",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

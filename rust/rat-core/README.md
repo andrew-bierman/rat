@@ -1,0 +1,25 @@
+# Rex owner MVP
+
+Build with `cargo build --locked --features acp-wire --bin rat-rex-owner`. Rex's native terminal launch surface starts the owner. For example, from a Rex terminal:
+
+```sh
+rex run --shell=none -- /absolute/rat-rex-owner /private/short/chat create /absolute/agent ARG
+```
+
+The launcher assigns one absolute state directory per chat and gives that same path to its presenters. The parent directory must exist. Keep the path short enough for a Unix socket. The owner resolves its local Rex host, session, and block using `rex whoami` in the launched block. It records those IDs with the ACP ID, under exclusive ownership, before it answers discovery.
+
+`rat-rex-owner DIRECTORY discover` returns the live binding. `rat-rex-owner DIRECTORY focus` focuses the registered block inside its Rex session. An explicit Rex UI client selection, if needed, belongs to the caller. A presenter can disappear and reconnect by discovering the same directory and replaying from its own cursor. Discovery and focus fail when the owner is unavailable.
+
+The local bridge can invoke `rat-rex-owner DIRECTORY request` with JSON on stdin or send the same JSON directly to `DIRECTORY/sock`. Each socket connection writes one request of at most 64 KiB, shuts down its write side, and reads one JSON response through EOF. Socket responses have a `result` or `error` field. The CLI prints the result or exits with an error. The socket is for trusted local processes with access to the private directory.
+
+| Request | Result |
+| --- | --- |
+| `{"op":"discover"}` | Protocol version, Rex location, and ACP session ID |
+| `{"op":"replay","cursor":0}` | Completed turns from the cursor and the next cursor |
+| `{"op":"submit","text":"hello"}` | Next cursor after the completed turn |
+
+The owner serves requests serially. A caller that loses the result of a submission should replay before sending any further prompt. The journal blocks further prompts when a previous submission has an unresolved outcome.
+
+Run `rat-rex-owner DIRECTORY resume` explicitly inside the original Rex block to restart the worker with the recorded command, working directory, and ACP ID. For recovery the launcher must keep that block alive, for example with a shell supervising the owner. If Rex removes the original block, its saved binding is unavailable. Keep secrets out of agent arguments because the launch configuration persists locally.
+
+Run the bounded fixture with `cargo test --locked --features acp-wire`. With an installed Rex CLI, `RAT_TEST_REAL_REX=1 cargo test --locked --features acp-wire --test rex_owner -- --nocapture` starts a disposable server on a private socket and uses the same local ACP fixture. It leaves the normal Rex server and agent accounts alone.

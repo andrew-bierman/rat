@@ -1,0 +1,314 @@
+//! Rex starts this process in a native terminal block. Each local request is one
+//! JSON value terminated by a write shutdown, with one JSON reply before EOF.
+
+use std::{
+    env,
+    error::Error,
+    fs::{self, DirBuilder, File, OpenOptions},
+    io::{self, Read, Write},
+    net::Shutdown,
+    os::unix::{
+        fs::{DirBuilderExt, FileTypeExt, OpenOptionsExt, PermissionsExt},
+        net::{UnixListener, UnixStream},
+    },
+    path::{Path, PathBuf},
+    process::{Command, ExitCode},
+    time::Duration,
+};
+
+use agent_client_protocol::AcpAgentConfig;
+use rat_core::{wire::StdioAcp, RexOrigin, Session};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+
+type Result<T> = std::result::Result<T, Box<dyn Error>>;
+const MAX_REQUEST: usize = 64 * 1024;
+const USAGE: &str =
+    "rat-rex-owner DIRECTORY create ABSOLUTE_AGENT [ARGS...] | resume | discover | focus | request";
+
+#[derive(Deserialize, Serialize)]
+struct Location {
+    endpoint: String,
+    host_id: String,
+    session_id: String,
+    block_id: String,
+}
+
+impl Location {
+    fn current() -> Result<Self> {
+        let server = env::var("REX_SERVER")?;
+        let block = env::var("REX_BLOCK")?;
+        if !server.starts_with("unix://") || !block.starts_with("block:") {
+            return Err("Rat owner requires a local Rex block".into());
+        }
+        let output = rex(&server)
+            .env("REX_BLOCK", &block)
+            .args(["whoami", "--json"])
+            .output()?;
+        if !output.status.success() {
+            return Err(format!(
+                "rex whoami failed: {}",
+                String::from_utf8_lossy(&output.stderr)
+            )
+            .into());
+        }
+        let location: Self = serde_json::from_slice(&output.stdout)?;
+        if !location.endpoint.starts_with("unix://")
+            || location.block_id != block
+            || !location.session_id.starts_with("session:")
+            || location.host_id.is_empty()
+        {
+            return Err("Rex did not confirm the local owner block".into());
+        }
+        Ok(location)
+    }
+
+    fn origin(&self) -> RexOrigin {
+        RexOrigin {
+            host: self.host_id.clone(),
+            session: self.session_id.clone(),
+            pane: self.block_id.clone(),
+        }
+    }
+}
+
+fn rex(endpoint: &str) -> Command {
+    let mut command = Command::new("rex");
+    command.args(["--autostart=false", "--timeout", "3s", "-S", endpoint]);
+    command
+}
+
+#[derive(Deserialize, Serialize)]
+struct Launch {
+    cwd: PathBuf,
+    agent: String,
+    args: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Request {
+    Discover,
+    Replay { cursor: usize },
+    Submit { text: String },
+}
+
+fn handle(session: &mut Session<StdioAcp>, location: &Location, request: Request) -> Result<Value> {
+    match request {
+        Request::Discover => Ok(json!({
+            "version": 1, "rex": location, "acp_session_id": session.binding().1,
+        })),
+        Request::Replay { cursor } => {
+            let turns = session.replay(cursor).ok_or("Cursor beyond the journal")?;
+            let next_cursor = cursor + turns.len();
+            let turns: Vec<_> = turns
+                .iter()
+                .map(|turn| json!({"prompt": turn.prompt, "reply": turn.reply}))
+                .collect();
+            Ok(json!({"cursor": next_cursor, "turns": turns}))
+        }
+        Request::Submit { text } => {
+            session.submit(&text)?;
+            Ok(json!({"cursor": session.replay(0).unwrap_or_default().len()}))
+        }
+    }
+}
+
+fn private_directory(path: &Path, create: bool) -> Result<()> {
+    if !path.is_absolute() {
+        return Err("Use an absolute path for the Rat state directory".into());
+    }
+    if create {
+        match DirBuilder::new().mode(0o700).create(path) {
+            Ok(()) => {}
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+            Err(error) => return Err(error.into()),
+        }
+    }
+    let metadata = fs::symlink_metadata(path)?;
+    if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err("Rat state requires a private directory (0700)".into());
+    }
+    Ok(())
+}
+
+struct Socket(PathBuf);
+
+impl Drop for Socket {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+fn serve(directory: &Path, create: Option<Launch>) -> Result<()> {
+    let location = Location::current()?;
+    private_directory(directory, create.is_some())?;
+    let lock = OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .mode(0o600)
+        .open(directory.join("owner.lock"))?;
+    lock.try_lock()
+        .map_err(|error| format!("Cannot claim Rat owner: {error}"))?;
+
+    let socket = directory.join("sock");
+    match fs::symlink_metadata(&socket) {
+        Ok(metadata) if metadata.file_type().is_socket() => fs::remove_file(&socket)?,
+        Ok(_) => return Err("Rat socket path is occupied".into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    let listener = UnixListener::bind(&socket)?;
+    let _socket = Socket(socket);
+
+    let launch_path = directory.join("launch.json");
+    let is_new = create.is_some();
+    let launch = match create {
+        Some(launch) => {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(launch_path)?;
+            serde_json::to_writer(&mut file, &launch)?;
+            file.sync_all()?;
+            launch
+        }
+        None => serde_json::from_reader(File::open(launch_path)?)?,
+    };
+    let agent = StdioAcp::new(
+        AcpAgentConfig::new(launch.agent).args(launch.args),
+        launch.cwd,
+    );
+    let journal = directory.join("journal");
+    let mut session = if is_new {
+        Session::create(&journal, location.origin(), agent)?
+    } else {
+        Session::reopen(&journal, location.origin(), agent)?
+    };
+    for connection in listener.incoming() {
+        let stream = connection?;
+        // A closed presenter or malformed request must not stop the worker.
+        let _ = respond(stream, &mut session, &location);
+    }
+    Ok(())
+}
+
+fn respond(
+    mut stream: UnixStream,
+    session: &mut Session<StdioAcp>,
+    location: &Location,
+) -> Result<()> {
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    let result = read_request(&mut stream).and_then(|request| handle(session, location, request));
+    let reply = match result {
+        Ok(result) => json!({"result": result}),
+        Err(error) => json!({"error": error.to_string()}),
+    };
+    serde_json::to_writer(stream, &reply)?;
+    Ok(())
+}
+
+fn read_request(stream: &mut UnixStream) -> Result<Request> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(2);
+    let mut request = Vec::new();
+    let mut buffer = [0; 4096];
+    loop {
+        let time_left = deadline
+            .checked_duration_since(std::time::Instant::now())
+            .filter(|duration| !duration.is_zero())
+            .ok_or("Request timed out")?;
+        stream.set_read_timeout(Some(time_left))?;
+        let count = stream.read(&mut buffer)?;
+        if count == 0 {
+            return Ok(serde_json::from_slice(&request)?);
+        }
+        if request.len() + count > MAX_REQUEST {
+            return Err("Request exceeds 64 KiB".into());
+        }
+        request.extend_from_slice(&buffer[..count]);
+    }
+}
+
+fn call(directory: &Path, request: &[u8]) -> Result<Value> {
+    private_directory(directory, false)?;
+    let mut stream = UnixStream::connect(directory.join("sock"))?;
+    stream.set_read_timeout(Some(Duration::from_secs(15)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.write_all(request)?;
+    stream.shutdown(Shutdown::Write)?;
+    let reply: Value = serde_json::from_reader(stream)?;
+    match reply.get("result") {
+        Some(result) => Ok(result.clone()),
+        None => Err(reply["error"]
+            .as_str()
+            .unwrap_or("Invalid Rat response")
+            .to_owned()
+            .into()),
+    }
+}
+
+fn run() -> Result<()> {
+    let mut args = env::args().skip(1);
+    let directory = PathBuf::from(args.next().ok_or(USAGE)?);
+    let operation = args.next().ok_or(USAGE)?;
+    if operation == "create" {
+        let agent = args.next().ok_or(USAGE)?;
+        if !Path::new(&agent).is_absolute() {
+            return Err(USAGE.into());
+        }
+        return serve(
+            &directory,
+            Some(Launch {
+                cwd: env::current_dir()?,
+                agent,
+                args: args.collect(),
+            }),
+        );
+    }
+    if args.next().is_some() {
+        return Err(USAGE.into());
+    }
+    match operation.as_str() {
+        "resume" => serve(&directory, None),
+        "discover" => {
+            println!("{}", call(&directory, br#"{"op":"discover"}"#)?);
+            Ok(())
+        }
+        "focus" => {
+            let location = serde_json::from_value::<Location>(
+                call(&directory, br#"{"op":"discover"}"#)?["rex"].clone(),
+            )?;
+            let status = rex(&location.endpoint)
+                .args(["focus", "-s", &location.session_id, &location.block_id])
+                .status()?;
+            if !status.success() {
+                return Err(format!("rex focus failed: {status}").into());
+            }
+            Ok(())
+        }
+        "request" => {
+            let mut request = Vec::new();
+            io::stdin()
+                .take(MAX_REQUEST as u64 + 1)
+                .read_to_end(&mut request)?;
+            if request.len() > MAX_REQUEST {
+                return Err("Request exceeds 64 KiB".into());
+            }
+            println!("{}", call(&directory, &request)?);
+            Ok(())
+        }
+        _ => Err(USAGE.into()),
+    }
+}
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            eprintln!("{error}");
+            ExitCode::FAILURE
+        }
+    }
+}
