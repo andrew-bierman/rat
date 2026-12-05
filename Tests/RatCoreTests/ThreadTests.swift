@@ -23,7 +23,7 @@ final class ThreadTests: XCTestCase {
     func testRegistryRejectsPriorThreadInSamePaneAndProcess() throws {
         let home = try fixtureHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let registry = Registry(home: home)
+        let registry = Registry(directory: home)
         try registry.record(binding)
         XCTAssertTrue(registry.isCurrent(binding))
         let new = Binding(host: binding.host, session: binding.session, pane: binding.pane,
@@ -62,7 +62,7 @@ final class ThreadTests: XCTestCase {
     func testHookChecksProcessAncestryBeforeBinding() throws {
         let home = try fixtureHome()
         defer { try? FileManager.default.removeItem(at: home) }
-        let registry = Registry(home: home)
+        let registry = Registry(directory: home)
         let fixture = Recorder()
         let rex = Rex { try fixture.run($0, $1) }
         let data = Data(#"{"session_id":"thread","transcript_path":"/thread.jsonl","hook_event_name":"SessionStart"}"#.utf8)
@@ -75,8 +75,60 @@ final class ThreadTests: XCTestCase {
         XCTAssertEqual(registry.list(), [binding])
     }
 
+    func testTwoConversationWindowsKeepDistinctSnapshotsAndSendTargets() throws {
+        let home = try fixtureHome()
+        defer { try? FileManager.default.removeItem(at: home) }
+        let registry = Registry(directory: home.appendingPathComponent("bindings"))
+        let fixture = Recorder()
+        let rex = Rex { try fixture.run($0, $1) }
+        let conversations = try ["one", "two"].map { suffix in
+            let session = "session:" + suffix
+            let thread = "thread-" + suffix
+            let file = home.appendingPathComponent(thread + ".jsonl")
+            let lines = """
+            {"type":"session_meta","payload":{"id":"\(thread)"}}
+            {"type":"event_msg","payload":{"type":"item_completed","thread_id":"\(thread)","item":{"id":"u","type":"UserMessage","content":[{"text":"\(suffix)"}]}}}
+
+            """
+            try Data(lines.utf8).write(to: file)
+            let binding = Binding(host: "host", session: session, pane: "block:same",
+                                  thread: thread, transcript: file.path, pid: 123)
+            try registry.record(binding)
+            let url = try XCTUnwrap(URL(string: "rat://pane?session=\(session)&id=block%3Asame"))
+            let link = try PaneLink(url: url)
+            XCTAssertThrowsError(try registry.resolve(link, host: "another-host"))
+            return try Conversation(binding: registry.resolve(link, host: "host"), registry: registry, rex: rex)
+        }
+        XCTAssertEqual(Set(conversations.map(\.binding)).count, 2)
+        let snapshots = try conversations.map { try XCTUnwrap($0.snapshot()) }
+        XCTAssertEqual(snapshots.map { $0.snapshot.thread }, ["thread-one", "thread-two"])
+        XCTAssertEqual(snapshots.map { $0.snapshot.turns.map(\.text) }, [["one"], ["two"]])
+        XCTAssertNil(try conversations[0].snapshot(after: try XCTUnwrap(snapshots[0].modified)))
+        XCTAssertEqual(try conversations[0].snapshot()?.snapshot, snapshots[0].snapshot)
+
+        try conversations[1].send("reply to two")
+        try conversations[0].send("reply to one")
+        XCTAssertEqual(fixture.pasteTargets, ["session:two/block:same", "session:one/block:same"])
+        XCTAssertEqual(fixture.enterTargets, fixture.pasteTargets)
+
+        let old = conversations[0].binding
+        try registry.record(Binding(host: old.host, session: old.session, pane: old.pane,
+                                    thread: "replacement", transcript: old.transcript, pid: old.pid))
+        XCTAssertEqual(try conversations[0].snapshot()?.snapshot.thread, old.thread)
+        XCTAssertThrowsError(try conversations[0].send("stale"))
+        XCTAssertEqual(fixture.enterTargets.count, 2)
+        XCTAssertEqual(fixture.pasteTargets.count, 2)
+    }
+
+    func testPaneLinkRequiresOneSessionAndOnePane() throws {
+        for route in ["id=block%3Aone", "session=&id=block%3Aone", "session=one&session=two&id=block%3Aone"] {
+            let url = try XCTUnwrap(URL(string: "rat://pane?" + route))
+            XCTAssertThrowsError(try PaneLink(url: url))
+        }
+    }
+
     private func fixtureHome() throws -> URL {
-        let root = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/rat/tests")
+        let root = FileManager.default.temporaryDirectory
         let path = root.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: path, withIntermediateDirectories: true)
         return path
@@ -86,6 +138,8 @@ final class ThreadTests: XCTestCase {
 private final class Recorder: @unchecked Sendable {
     var calls: [String] = []
     var pastedText: String?
+    var pasteTargets: [String] = []
+    var enterTargets: [String] = []
 
     func run(_ arguments: [String], _ input: Data?) throws -> Data {
         let operation = arguments.first == "whoami" ? "whoami" : arguments.last ?? ""
@@ -106,9 +160,14 @@ private final class Recorder: @unchecked Sendable {
             let event = json["event"] as? [String: Any]
             let payload = event?["payload"] as? [String: String]
             pastedText = payload?["text"]
+            let session = try XCTUnwrap(json["session_id"] as? String)
+            let pane = try XCTUnwrap(json["block_id"] as? String)
+            pasteTargets.append(session + "/" + pane)
             return Data()
         case "enter":
             calls.append(operation)
+            XCTAssertEqual(arguments.count, 6)
+            enterTargets.append(arguments[2] + "/" + arguments[4])
             return Data()
         default:
             XCTFail("Unexpected operation \(arguments)")

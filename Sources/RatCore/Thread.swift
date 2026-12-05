@@ -20,7 +20,7 @@ public struct Binding: Codable, Hashable, Identifiable, Sendable {
     }
 }
 
-public struct Turn: Equatable, Identifiable, Sendable {
+public struct Turn: Codable, Equatable, Identifiable, Sendable {
     public let id: Int
     public let role: String
     public let text: String
@@ -86,8 +86,16 @@ public enum Transcript {
 public struct Registry: Sendable {
     let directory: URL
 
-    public init(home: URL = FileManager.default.homeDirectoryForCurrentUser) {
-        directory = home.appendingPathComponent("Library/Application Support/Rat/Bindings", isDirectory: true)
+    public init(directory: URL) {
+        self.directory = directory
+    }
+
+    public func resolve(_ link: PaneLink, host: String) throws -> Binding {
+        let matches = list().filter { $0.host == host && $0.session == link.session && $0.pane == link.pane }
+        guard matches.count == 1, let binding = matches.first, isCurrent(binding) else {
+            throw RatError.paneChanged
+        }
+        return binding
     }
 
     public func record(_ binding: Binding) throws {

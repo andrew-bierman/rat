@@ -21,8 +21,8 @@ enum Rat {
             guard arguments.count == 1,
                   let binding = registry().list().first(where: { $0.thread == arguments[0] }) else { exit(2) }
             do {
-                try configuration().send(String(decoding: FileHandle.standardInput.readDataToEndOfFile(),
-                                                as: UTF8.self), to: binding, isCurrent: { registry().isCurrent(binding) })
+                try Conversation(binding: binding, registry: registry(), rex: configuration())
+                    .send(String(decoding: FileHandle.standardInput.readDataToEndOfFile(), as: UTF8.self))
             } catch { exit(1) }
             return
         }
@@ -34,7 +34,7 @@ enum Rat {
     static func registry() -> Registry {
         let home = ProcessInfo.processInfo.environment["RAT_STATE_HOME"].map { URL(fileURLWithPath: $0) }
             ?? FileManager.default.homeDirectoryForCurrentUser
-        return Registry(home: home)
+        return Registry(directory: home.appendingPathComponent("Library/Application Support/Rat/Bindings", isDirectory: true))
     }
 
     static func configuration() -> Rex {
@@ -59,73 +59,97 @@ enum Rat {
 
 private struct MacApp: App {
     var body: some Scene {
-        WindowGroup("Rat") {
-            ConversationView(rex: Rat.configuration())
-                .frame(minWidth: 700, minHeight: 450)
+        Window("Rex Conversations", id: "conversations") {
+            ConversationPicker(registry: Rat.registry(), rex: Rat.configuration())
+                .frame(minWidth: 360, minHeight: 300)
+        }
+        .handlesExternalEvents(matching: ["pane"])
+
+        WindowGroup("Rat Chat", id: "chat", for: RatCore.Binding.self) { $binding in
+            if let binding {
+                ConversationView(conversation: Conversation(binding: binding, registry: Rat.registry(),
+                                                            rex: Rat.configuration()))
+                    .id(binding)
+                    .frame(minWidth: 500, minHeight: 400)
+            } else {
+                ContentUnavailableView("Choose a Rex conversation", systemImage: "terminal")
+            }
+        }
+        .commandsRemoved()
+    }
+}
+
+@MainActor
+private struct ConversationPicker: View {
+    let registry: Registry
+    let rex: Rex
+    @Environment(\.openWindow) private var openWindow
+    @State private var bindings: [RatCore.Binding] = []
+    @State private var status: String?
+
+    var body: some View {
+        VStack {
+            if let status { Text(status).font(.caption).foregroundStyle(.secondary).padding() }
+            if bindings.isEmpty {
+                ContentUnavailableView("No Rex conversations", systemImage: "terminal",
+                                       description: Text("Start Codex in Rex with the Rat hook enabled."))
+            } else {
+                List(bindings) { binding in
+                    Button {
+                        openWindow(id: "chat", value: binding)
+                    } label: {
+                        VStack(alignment: .leading, spacing: 4) {
+                            Text("Codex").font(.headline)
+                            Text("\(binding.session) · \(binding.pane)").font(.caption.monospaced())
+                            Text(binding.thread).font(.caption.monospaced()).foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                let available = await Task.detached(priority: .utility) { registry.list() }.value
+                guard !Task.isCancelled else { return }
+                bindings = available
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
+        .handlesExternalEvents(preferring: ["pane"], allowing: ["pane"])
+        .onOpenURL { url in
+            Task {
+                let result = await Task.detached(priority: .userInitiated) {
+                    Result { try registry.resolve(PaneLink(url: url), host: rex.hostID()) }
+                }.value
+                switch result {
+                case .success(let binding):
+                    status = nil
+                    openWindow(id: "chat", value: binding)
+                case .failure:
+                    status = "No bound Codex conversation for this Rex pane."
+                }
+            }
         }
     }
 }
 
 @MainActor
 private struct ConversationView: View {
-    let rex: Rex
-    let registry = Rat.registry()
-    @AppStorage("selectedBinding") private var selected = ""
-    @State private var bindings: [RatCore.Binding] = []
-    @State private var turns: [Turn] = []
-    @State private var loaded = ""
-    @State private var lastModified: Date?
+    let conversation: Conversation
+    @State private var snapshot: TranscriptSnapshot?
+    @State private var revision: Date?
     @State private var draft = ""
     @State private var status: String?
     @State private var sending = false
-    @State private var pendingPane: String?
-
-    private var current: RatCore.Binding? { bindings.first { $0.id == selected } }
 
     var body: some View {
-        NavigationSplitView {
-            List(bindings, selection: SwiftUI.Binding<String?>(
-                get: { selected.isEmpty ? nil : selected },
-                set: { selected = $0 ?? "" }
-            )) { binding in
-                VStack(alignment: .leading, spacing: 4) {
-                    Text("Codex").font(.headline)
-                    Text(binding.thread.prefix(12)).font(.caption.monospaced())
-                }
-                .tag(binding.id)
-            }
-            .navigationSplitViewColumnWidth(min: 170, ideal: 215)
-            .navigationTitle("Rex threads")
-        } detail: {
-            if let current {
-                conversation(current)
-            } else {
-                ContentUnavailableView("No Rex threads", systemImage: "terminal",
-                                       description: Text("Install the Rat hook, then start Codex in Rex."))
-            }
-        }
-        .task {
-            while !Task.isCancelled {
-                await reload()
-                try? await Task.sleep(for: .seconds(1))
-            }
-        }
-        .onOpenURL { url in
-            guard url.scheme == "rat", url.host == "pane",
-                  let pane = URLComponents(url: url, resolvingAgainstBaseURL: false)?
-                    .queryItems?.first(where: { $0.name == "id" })?.value else { return }
-            pendingPane = pane
-            selectPending()
-        }
-    }
-
-    private func conversation(_ binding: RatCore.Binding) -> some View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(alignment: .leading, spacing: 18) {
-                        if loaded == binding.id {
-                            ForEach(turns) { turn in
+                        if let snapshot {
+                            ForEach(snapshot.turns) { turn in
                                 VStack(alignment: .leading, spacing: 6) {
                                     Text(turn.role == "user" ? "You" : "Codex")
                                         .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
@@ -142,7 +166,7 @@ private struct ConversationView: View {
                     .frame(maxWidth: .infinity)
                     .padding(20)
                 }
-                .onChange(of: turns.count) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
+                .onChange(of: snapshot?.turns.count) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
             }
             Divider()
             VStack(alignment: .leading, spacing: 6) {
@@ -151,19 +175,25 @@ private struct ConversationView: View {
                     TextField("Message Codex", text: $draft, axis: .vertical)
                         .lineLimit(2...6).textFieldStyle(.roundedBorder)
                         .disabled(sending)
-                    Button("Send", systemImage: "arrow.up") { send(to: binding) }
-                        .disabled(sending || loaded != binding.id || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    Button("Send", systemImage: "arrow.up") { send() }
+                        .disabled(sending || snapshot == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         .buttonStyle(.borderedProminent)
                 }
             }
             .padding()
         }
-        .navigationTitle("Codex in Rex")
+        .navigationTitle("Codex · \(conversation.binding.pane)")
+        .task {
+            while !Task.isCancelled {
+                await reload()
+                try? await Task.sleep(for: .seconds(1))
+            }
+        }
         .toolbar {
             Button("Open Terminal", systemImage: "terminal") {
-                let rex = rex
+                let conversation = conversation
                 Task {
-                    let result = await Task.detached { Result { try rex.focus(binding) } }.value
+                    let result = await Task.detached { Result { try conversation.focusTerminal() } }.value
                     switch result {
                     case .success:
                         if let app = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.superlogical.rex") {
@@ -177,53 +207,32 @@ private struct ConversationView: View {
         }
     }
 
-    private func selectPending() {
-        if let pendingPane, let match = bindings.first(where: { $0.pane == pendingPane }) {
-            selected = match.id
-            self.pendingPane = nil
-        }
-    }
-
     private func reload() async {
-        let registry = registry
-        let available = await Task.detached(priority: .utility) { registry.list() }.value
-        bindings = available
-        selectPending()
-        if !available.contains(where: { $0.id == selected }) { selected = available.first?.id ?? "" }
-        guard let binding = current else { return }
-        let previous = loaded == binding.id ? lastModified : nil
+        let conversation = conversation
+        let previous = revision
         let result = await Task.detached(priority: .utility) {
-            Result { () -> (Date?, [Turn])? in
-                let url = URL(fileURLWithPath: binding.transcript)
-                let modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-                if let modified, modified == previous { return nil }
-                let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                return (modified, try Transcript.read(data, thread: binding.thread))
-            }
+            Result { try conversation.snapshot(after: previous) }
         }.value
-        guard selected == binding.id else { return }
+        guard !Task.isCancelled else { return }
         switch result {
-        case .success(let snapshot):
-            if let (modified, currentTurns) = snapshot {
-                if turns != currentTurns { turns = currentTurns }
-                lastModified = modified
-                loaded = binding.id
+        case .success(let update):
+            if let update {
+                snapshot = update.snapshot
+                revision = update.modified
             }
         case .failure:
-            loaded = ""
-            lastModified = nil
-            turns = []
+            snapshot = nil
+            revision = nil
         }
     }
 
-    private func send(to binding: RatCore.Binding) {
+    private func send() {
         let message = draft
-        let rex = rex
-        let registry = registry
+        let conversation = conversation
         sending = true
         status = nil
         Task {
-            let result = await Task.detached { Result { try rex.send(message, to: binding, isCurrent: { registry.isCurrent(binding) }) } }.value
+            let result = await Task.detached { Result { try conversation.send(message) } }.value
             sending = false
             switch result {
             case .success: draft = ""

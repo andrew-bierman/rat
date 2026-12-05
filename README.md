@@ -1,15 +1,15 @@
 # Rat
 
-**Native chat for the agents you already run in Rex.**
+**Native Mac chat for Codex in Rex.**
 
-Rat’s macOS app gives an existing Rex-backed Codex conversation a SwiftUI chat view. Start the agent in Rex, then open its conversation in Rat. Both views use the same session: there’s no second agent, no new API key, and closing Rat leaves the terminal running.
+Rat’s macOS app gives an existing Rex-backed Codex conversation a standalone SwiftUI chat window bound to its originating session and pane. Start the agent in Rex, then open its conversation in Rat. Both views use the same session: there’s no second agent, no new API key, and closing Rat leaves the terminal running.
 
 ## What works today
 
 | Use case | Status |
 | --- | --- |
 | View and reply to a bound Codex session from the standalone macOS app | Implemented |
-| Open native SwiftUI chats **inside** Rex panels | In development; the palette action currently opens a separate Rat window |
+| Open native SwiftUI chats inside Rex panels | Optional launcher callback available. A working in-panel host is pending. |
 | OpenCode, Claude Code, Gemini CLI and other agent harnesses | Not supported by the current build |
 | Native Linux client | Planned after the Mac workflow is verified |
 
@@ -34,7 +34,7 @@ The development build is ad-hoc signed. It isn’t a notarized public download.
 1. In the Rat checkout, run `printf '%s\n' "$PWD/dist/Rat.app/Contents/MacOS/Rat"` and copy the absolute path.
 2. In `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), **append** the Rat command to both existing hook arrays. Keep all other entries. Replace the sample path below; keep its shell quotes if it contains spaces.
 3. In a **local Rex pane**, run `rex whoami --json` to check the connection, then start Codex. Use `/hooks` to review and trust only the new Rat hook.
-4. Send one message in Codex, then select that conversation in Rat. Send a second message from Rat and confirm it appears in the original Rex pane.
+4. Send one message in Codex, then open that conversation from Rat’s **Rex Conversations** window. Send a second message from Rat and confirm it appears in the original Rex pane.
 
 Example hook entries to merge:
 
@@ -51,7 +51,11 @@ Example hook entries to merge:
 }
 ```
 
-Optional: load [`rex/rat.lua`](rex/rat.lua) from your Rex `init.lua` and reload Rex. After opening Rat once, **Open as Rat Chat** opens the focused pane’s conversation in the Mac app.
+To add **Open as Rat Chat**, load [`rex/rat.lua`](rex/rat.lua) from your Rex `init.lua`, reload Rex, and open Rat once to register its URL handler. The action opens a standalone chat for the originating local Rex session and pane. Use the action from this checkout so its URL carries both IDs.
+
+Each chat stays on its original binding. If Codex switches threads, open the replacement conversation from **Rex Conversations**.
+
+A native panel integration can load the Lua chunk with an optional launcher function. The function receives the Rex action context and the same scoped Rat URL. Return `true` after opening the panel, `false` if the capability is unavailable before any side effects, or raise an error on failure. Rat ships the launcher boundary and standalone fallback.
 
 ### If a chat doesn’t connect
 
@@ -62,7 +66,7 @@ Optional: load [`rex/rat.lua`](rex/rat.lua) from your Rex `init.lua` and reload 
 
 ## Adding more agents
 
-Rat’s direction is one session interface with harness-specific adapters and platform-specific native views. Keep Rex ownership, transcript parsing, and the send path separate from SwiftUI. [Agent Client Protocol](https://agentclientprotocol.com/get-started/agents) is an adapter candidate, not a requirement or an automatic way to attach to any CLI process. See [agent adapter and release gates](docs/AGENT-ADAPTERS.md).
+Rat’s direction is one session interface with harness-specific adapters and platform-specific native views. Keep Rex ownership, transcript parsing, and the send path separate from SwiftUI. [Agent Client Protocol](https://agentclientprotocol.com/get-started/agents) is an adapter candidate for a future harness integration. The current build supports Codex through its Rex pane. See [agent adapter and release gates](docs/AGENT-ADAPTERS.md).
 
 ## Development and release
 
