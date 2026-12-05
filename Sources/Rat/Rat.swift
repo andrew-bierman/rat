@@ -26,6 +26,17 @@ enum Rat {
             } catch { exit(1) }
             return
         }
+        #if DEBUG
+        if CommandLine.arguments.dropFirst().first == "render-sample" {
+            do {
+                try RatSample.capture(arguments: Array(CommandLine.arguments.dropFirst(2)))
+            } catch {
+                FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
+                exit(1)
+            }
+            return
+        }
+        #endif
         Self.launch()
     }
 
@@ -54,23 +65,28 @@ enum Rat {
         }
         return false
     }
-
 }
 
+@MainActor
 private struct MacApp: App {
+    @State private var drafts = ConversationDrafts()
+
     var body: some Scene {
         Window("Rex Conversations", id: "conversations") {
-            ConversationPicker(registry: Rat.registry(), rex: Rat.configuration())
-                .frame(minWidth: 360, minHeight: 300)
+            ConversationPicker(registry: Rat.registry(), rex: Rat.configuration(), drafts: drafts)
+                .frame(minWidth: 680, minHeight: 420)
         }
+        .defaultSize(width: 1032, height: 660)
         .handlesExternalEvents(matching: ["pane"])
 
         WindowGroup("Rat Chat", id: "chat", for: RatCore.Binding.self) { $binding in
             if let binding {
-                ConversationView(conversation: Conversation(binding: binding, registry: Rat.registry(),
-                                                            rex: Rat.configuration()))
-                    .id(binding)
-                    .frame(minWidth: 500, minHeight: 400)
+                ConversationView(
+                    conversation: Conversation(binding: binding, registry: Rat.registry(), rex: Rat.configuration()),
+                    drafts: drafts
+                )
+                .id(binding)
+                .frame(minWidth: 500, minHeight: 400)
             } else {
                 ContentUnavailableView("Choose a Rex conversation", systemImage: "terminal")
             }
@@ -83,29 +99,29 @@ private struct MacApp: App {
 private struct ConversationPicker: View {
     let registry: Registry
     let rex: Rex
+    let drafts: ConversationDrafts
     @Environment(\.openWindow) private var openWindow
     @State private var bindings: [RatCore.Binding] = []
     @State private var status: String?
 
+    @State private var selection: RatCore.Binding?
+
     var body: some View {
-        VStack {
-            if let status { Text(status).font(.caption).foregroundStyle(.secondary).padding() }
-            if bindings.isEmpty {
-                ContentUnavailableView("No Rex conversations", systemImage: "terminal",
-                                       description: Text("Start Codex in Rex with the Rat hook enabled."))
+        ConversationSplit(rows: bindings.map { binding in
+            ConversationRow(
+                id: binding,
+                title: "Codex",
+                subtitle: "\(binding.session) · \(binding.pane)"
+            )
+        }, selection: $selection, status: status) {
+            if let selection {
+                ConversationView(
+                    conversation: Conversation(binding: selection, registry: registry, rex: rex),
+                    drafts: drafts
+                )
+                .id(selection)
             } else {
-                List(bindings) { binding in
-                    Button {
-                        openWindow(id: "chat", value: binding)
-                    } label: {
-                        VStack(alignment: .leading, spacing: 4) {
-                            Text("Codex").font(.headline)
-                            Text("\(binding.session) · \(binding.pane)").font(.caption.monospaced())
-                            Text(binding.thread).font(.caption.monospaced()).foregroundStyle(.secondary)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                }
+                ContentUnavailableView("Select a Conversation", systemImage: "bubble.left.and.bubble.right")
             }
         }
         .task {
@@ -137,52 +153,25 @@ private struct ConversationPicker: View {
 @MainActor
 private struct ConversationView: View {
     let conversation: Conversation
+    let drafts: ConversationDrafts
     @State private var snapshot: TranscriptSnapshot?
     @State private var revision: Date?
-    @State private var draft = ""
     @State private var status: String?
-    @State private var sending = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                ScrollView {
-                    LazyVStack(alignment: .leading, spacing: 18) {
-                        if let snapshot {
-                            ForEach(snapshot.turns) { turn in
-                                VStack(alignment: .leading, spacing: 6) {
-                                    Text(turn.role == "user" ? "You" : "Codex")
-                                        .font(.caption.weight(.semibold)).foregroundStyle(.secondary)
-                                    Text(turn.text).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading)
-                                }
-                                .padding(12)
-                                .background(turn.role == "user" ? Color.accentColor.opacity(0.12) : .clear,
-                                            in: RoundedRectangle(cornerRadius: 10))
-                            }
-                        }
-                        Color.clear.frame(height: 1).id("latest")
-                    }
-                    .frame(maxWidth: 760)
-                    .frame(maxWidth: .infinity)
-                    .padding(20)
-                }
-                .onChange(of: snapshot?.turns.count) { _, _ in proxy.scrollTo("latest", anchor: .bottom) }
-            }
-            Divider()
-            VStack(alignment: .leading, spacing: 6) {
-                if let status { Text(status).font(.caption).foregroundStyle(.secondary) }
-                HStack(alignment: .bottom) {
-                    TextField("Message Codex", text: $draft, axis: .vertical)
-                        .lineLimit(2...6).textFieldStyle(.roundedBorder)
-                        .disabled(sending)
-                    Button("Send", systemImage: "arrow.up") { send() }
-                        .disabled(sending || snapshot == nil || draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                        .buttonStyle(.borderedProminent)
-                }
-            }
-            .padding()
-        }
-        .navigationTitle("Codex · \(conversation.binding.pane)")
+        let binding = conversation.binding
+        ConversationContent(
+            turns: snapshot?.turns,
+            draft: SwiftUI.Binding(
+                get: { drafts.text(for: binding) },
+                set: { drafts.update($0, for: binding) }
+            ),
+            status: status,
+            sending: drafts.isSending(for: binding),
+            send: send
+        )
+        .navigationTitle("Codex")
+        .navigationSubtitle(conversation.binding.pane)
         .task {
             while !Task.isCancelled {
                 await reload()
@@ -227,16 +216,19 @@ private struct ConversationView: View {
     }
 
     private func send() {
-        let message = draft
         let conversation = conversation
-        sending = true
+        guard let submission = drafts.beginSend(for: conversation.binding) else { return }
         status = nil
         Task {
-            let result = await Task.detached { Result { try conversation.send(message) } }.value
-            sending = false
+            let result = await Task.detached {
+                Result { try conversation.send(submission.text) }
+            }.value
             switch result {
-            case .success: draft = ""
-            case .failure(let error): status = error.localizedDescription
+            case .success:
+                drafts.finishSend(submission, succeeded: true)
+            case .failure(let error):
+                drafts.finishSend(submission, succeeded: false)
+                status = error.localizedDescription
             }
         }
     }
