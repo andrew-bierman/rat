@@ -44,7 +44,7 @@ stop the owner. General agent questions are outside the current owner API.
   proxy targets and CONNECT. A dedicated Chrome proxy configuration directs
   other web origins to that rejection path. KittyBrowser's own chrome still
   allows address entry. The Rat page has no external links, frames, navigation,
-  or third-party resources. Its CSP permits only same-origin app assets and API.
+  or third-party resources. Its CSP permits same-origin app assets and API, plus inline image data.
 - No browser eval is used. Provider text, tool names and ACP option labels go
   through text nodes. Rust remains the authority for offered choices and active
   turns. The existing pinned owner client verifies the Rex location, private
