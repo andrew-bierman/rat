@@ -1,35 +1,28 @@
 # Rat
 
-**Native Mac chat for Codex in Rex.**
+**Native Mac chat for coding agents in Rex.**
 
-Rat’s macOS app gives an existing Rex-backed Codex conversation a standalone SwiftUI chat window bound to its originating session and pane. Start the agent in Rex, then open its conversation in Rat. Both views use the same session: there’s no second agent, no new API key, and closing Rat leaves the terminal running.
+Rat opens a SwiftUI chat window for a Codex conversation you started in a local Rex pane. Read the transcript or send a reply to the same running Codex session. Keep the original pane for approvals, slash commands, and live tool output. Closing Rat leaves Codex running. After the original pane closes, saved conversations remain available for reading.
 
-## What works today
-
-| Use case | Status |
+| Path | Status |
 | --- | --- |
-| View and reply to a bound Codex session from the standalone macOS app | Implemented |
-| Open native SwiftUI chats inside Rex panels | Optional launcher callback available. A working in-panel host is pending. |
-| OpenCode, Claude Code, Gemini CLI and other agent harnesses | Not supported by the current build |
-| Native Linux client | Planned after the Mac workflow is verified |
+| Standalone Mac app with the Codex bridge | Working. Bind an existing Codex conversation from a local Rex pane. |
+| ACP session owner in Rex | Verified in disposable Rex with an ACP fixture covering independent clients, competing owner rejection, and exact session resume. The Rust owner runs separately from the standalone app. See the [Rex owner fixture](rust/rat-core/README.md). |
+| Live SwiftUI and HTML views on ACP, and native Rex panels | Experimental. See the [host acceptance gates](docs/AGENT-ADAPTERS.md#release-gates) and the [Mac sample window](docs/NATIVE-PREVIEW.md). |
 
-The app shows completed user and assistant messages. Use the original Rex pane for approval prompts, slash commands, live tool output, and other terminal interactions. You can read history after the pane closes; sending requires the live bound process.
+## Build from a Mac checkout
 
-## Try it on Mac
-
-You need macOS 14 or later, Swift 5.9 or later, a local Rex installation with its CLI, and Codex CLI 0.166 or later with hooks.
+From the root of your local clone, run:
 
 ```sh
-git clone https://github.com/andrew-bierman/rat.git
-cd rat
-./scripts/check-setup.sh
-./scripts/build-app.sh
-open dist/Rat.app
+./scripts/setup.sh
 ```
 
-The development build is ad-hoc signed. It isn’t a notarized public download.
+Use `./scripts/setup.sh --open` to also open the verified local bundle. Setup checks for macOS 14 or later, Apple developer tools with Swift 5.9 or later, Codex CLI 0.166 or later, and a local Rex CLI. It packages and verifies an ad-hoc signed `dist/Rat.app` and keeps build output in `.build/` and `dist/`. Use `./scripts/check-setup.sh` for prerequisite checks alone.
 
-### Connect a chat
+### Connect a Codex conversation
+
+The bridge uses two Codex hook entries. Add them manually if you want to connect Codex.
 
 1. In the Rat checkout, run `printf '%s\n' "$PWD/dist/Rat.app/Contents/MacOS/Rat"` and copy the absolute path.
 2. In `~/.codex/hooks.json` (or `$CODEX_HOME/hooks.json`), **append** the Rat command to both existing hook arrays. Keep all other entries. Replace the sample path below; keep its shell quotes if it contains spaces.
@@ -55,7 +48,7 @@ To add **Open as Rat Chat**, load [`rex/rat.lua`](rex/rat.lua) from your Rex `in
 
 Each chat stays on its original binding. If Codex switches threads, open the replacement conversation from **Rex Conversations**.
 
-A native panel integration can load the Lua chunk with an optional launcher function. The function receives the Rex action context and the same scoped Rat URL. Return `true` after opening the panel, `false` if the capability is unavailable before any side effects, or raise an error on failure. Rat ships the launcher boundary and standalone fallback.
+The Lua launcher also exposes an experimental native panel callback. It receives the Rex action context and the scoped Rat URL. Return `true` after opening the panel or `false` when the capability is unavailable and standalone fallback can proceed. Raise an error on failure.
 
 ### If a chat doesn’t connect
 
@@ -64,12 +57,10 @@ A native panel integration can load the Lua chunk with an optional launcher func
 - **Rat can’t find Rex:** put its CLI on your PATH or launch Rat with `RAT_REX` set to the executable’s absolute path.
 - **Rex access looks right but setup still fails:** run `./scripts/check-setup.sh --in-rex` inside the affected pane. It checks the link without reading or modifying hooks or credentials.
 
-## Adding more agents
-
-Rat’s direction is one session interface with harness-specific adapters and platform-specific native views. Keep Rex ownership, transcript parsing, and the send path separate from SwiftUI. [Agent Client Protocol](https://agentclientprotocol.com/get-started/agents) is an adapter candidate for a future harness integration. The current build supports Codex through its Rex pane. See [agent adapter and release gates](docs/AGENT-ADAPTERS.md).
-
 ## Development and release
 
-Run `swift test -Xswiftc -warnings-as-errors` for the Swift tests and `./scripts/smoke-packaged-hook.sh` for the packaged hook smoke check. A public build also needs real Rex session acceptance, a Developer ID signature, notarization and stapling, and checksummed downloads for the announced architectures. The [release gates](docs/AGENT-ADAPTERS.md#release-gates) separate these from local tests.
+Run `swift test -Xswiftc -warnings-as-errors` for the Swift suite and `./scripts/smoke-packaged-hook.sh` for the packaged hook. The Rust ACP fixture has [separate commands](rust/rat-core/README.md).
+
+The [release preflight](docs/RELEASE-PREFLIGHT.md) covers inspection of a local bundle and the evidence required for a future distribution build.
 
 [Codex hooks](https://developers.openai.com/codex/hooks) · [Rex API](https://www.superlogical.com/rex/docs/reference/api)

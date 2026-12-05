@@ -1,0 +1,77 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+fixture="$(mktemp -d "${TMPDIR:-/tmp}/rat-setup-test.XXXXXX")"
+trap 'rm -rf "$fixture"' EXIT
+checkout="$fixture/checkout with spaces"
+mkdir -p "$checkout/scripts" "$fixture/bin"
+cp scripts/{setup,check-setup,build-app}.sh "$checkout/scripts/"
+export RAT_SETUP_TRACE="$fixture/trace"
+export PATH="$fixture/bin:$PATH"
+unset RAT_REX REX_BLOCK
+
+cat > "$fixture/bin/fake-tool" <<'TOOL'
+#!/bin/bash
+case ${0##*/} in
+  uname) printf '%s\n' "${FAKE_OS:-Darwin}" ;;
+  sw_vers) printf '14.0\n' ;;
+  xcode-select) [[ ${FAKE_TOOLS:-1} == 1 ]] ;;
+  swift)
+    if [[ $1 == --version ]]; then
+      printf 'Apple Swift version %s\n' "${FAKE_SWIFT:-5.9}"
+    else
+      printf 'build\n' >> "$RAT_SETUP_TRACE"
+      exit 42
+    fi
+    ;;
+  codex) printf 'codex-cli %s\n' "${FAKE_CODEX:-0.166.0}" ;;
+  rex) [[ $* == 'whoami --help' ]] ;;
+  open) [[ $# -eq 1 ]] || exit 43; printf 'open %s\n' "$*" >> "$RAT_SETUP_TRACE" ;;
+esac
+TOOL
+chmod +x "$fixture/bin/fake-tool"
+for tool in uname sw_vers xcode-select swift codex rex open; do
+  ln -s fake-tool "$fixture/bin/$tool"
+done
+
+expect() {
+  local expected=$1 message=$2 status=0
+  shift 2
+  "$@" > "$fixture/output" 2>&1 || status=$?
+  if [[ $status != "$expected" ]] || ! grep -Fq -- "$message" "$fixture/output"; then
+    printf 'Expected status %s and message %s, got status %s\n' "$expected" "$message" "$status" >&2
+    cat "$fixture/output" >&2
+    exit 1
+  fi
+}
+
+cd -P "$checkout"
+checkout=$PWD
+expect 2 'Usage:' scripts/setup.sh --open extra
+expect 1 'requires macOS' env FAKE_OS=Linux scripts/setup.sh --open
+expect 1 'selected Apple developer tools' env FAKE_TOOLS=0 scripts/setup.sh --open
+expect 1 'Swift 5.9 or later' env FAKE_SWIFT=5.8 scripts/setup.sh --open
+expect 1 'Codex CLI 0.166 or later' env FAKE_CODEX=0.165.9 scripts/setup.sh --open
+expect 1 'Rex CLI with whoami' env RAT_REX=/missing/rex scripts/setup.sh --open
+expect 1 'live Rex pane' env REX_BLOCK=fixture scripts/check-setup.sh --in-rex
+ln -s "$fixture" dist
+expect 1 'Symlink found at dist' scripts/setup.sh --open
+unlink dist
+[[ ! -e $RAT_SETUP_TRACE && ! -e .build && ! -e dist ]]
+
+expect 42 'OK      Rex CLI' scripts/setup.sh --open
+[[ $(cat "$RAT_SETUP_TRACE") == build ]]
+
+# Stub a successful packaging step to test launch dispatch without opening a GUI.
+cat > scripts/build-app.sh <<'BUILD'
+#!/bin/bash
+printf 'packaged\n' >> "$RAT_SETUP_TRACE"
+BUILD
+: > "$RAT_SETUP_TRACE"
+expect 0 'OK      Rex CLI' scripts/setup.sh
+[[ $(cat "$RAT_SETUP_TRACE") == packaged ]]
+: > "$RAT_SETUP_TRACE"
+expect 0 'OK      Rex CLI' scripts/setup.sh --open
+[[ $(cat "$RAT_SETUP_TRACE") == "packaged"$'\n'"open $checkout/dist/Rat.app" ]]
+printf 'Setup checks passed.\n'

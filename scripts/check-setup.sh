@@ -1,50 +1,68 @@
 #!/usr/bin/env bash
 set -u
 
-case ${1:-} in
+if [[ $# -gt 1 ]]; then
+  printf 'Usage: %s [--in-rex]\n' "${0##*/}" >&2
+  exit 2
+fi
+case ${1-} in
   '') require_pane=0 ;;
   --in-rex) require_pane=1 ;;
   *) printf 'Usage: %s [--in-rex]\n' "${0##*/}" >&2; exit 2 ;;
 esac
 
 errors=0
-check() {
-  if command -v "$1" >/dev/null 2>&1; then
-    printf 'OK      %s\n' "$1"
-  else
-    printf 'MISSING %s\n' "$1" >&2
-    errors=$((errors + 1))
-  fi
+missing() {
+  printf 'MISSING %s\n' "$1" >&2
+  errors=$((errors + 1))
 }
 
 if [[ $(uname -s) != Darwin ]]; then
   printf 'This Rat app build requires macOS.\n' >&2
   exit 1
 fi
-major=$(sw_vers -productVersion | cut -d . -f 1)
+mac_version=$(sw_vers -productVersion)
+major=${mac_version%%.*}
 if [[ $major =~ ^[0-9]+$ && $major -ge 14 ]]; then
-  printf 'OK      macOS %s\n' "$(sw_vers -productVersion)"
+  printf 'OK      macOS %s\n' "$mac_version"
 else
-  printf 'MISSING macOS 14 or later\n' >&2
-  errors=$((errors + 1))
+  missing 'macOS 14 or later'
 fi
-check swift
-check codex
-if [[ -n ${RAT_REX:-} && -x $RAT_REX ]]; then
+
+if ! xcode-select -p >/dev/null 2>&1; then
+  missing 'selected Apple developer tools (Xcode or Command Line Tools)'
+elif swift_version=$(swift --version 2>/dev/null) &&
+  [[ $swift_version =~ Swift[[:space:]]version[[:space:]]([0-9]+)\.([0-9]+) ]] &&
+  (( BASH_REMATCH[1] > 5 || (BASH_REMATCH[1] == 5 && BASH_REMATCH[2] >= 9) )); then
+  printf 'OK      Swift %s.%s\n' "${BASH_REMATCH[1]}" "${BASH_REMATCH[2]}"
+else
+  missing 'working Swift 5.9 or later'
+fi
+
+if codex_version=$(codex --version 2>/dev/null) &&
+  [[ $codex_version =~ ^codex-cli[[:space:]]([0-9]+)\.([0-9]+)\.([0-9]+) ]] &&
+  (( BASH_REMATCH[1] > 0 || BASH_REMATCH[2] >= 166 )); then
+  printf 'OK      %s\n' "$codex_version"
+else
+  missing 'Codex CLI 0.166 or later'
+fi
+
+if [[ -n ${RAT_REX:-} ]]; then
   rex_cli=$RAT_REX
-elif command -v rex >/dev/null 2>&1; then
-  rex_cli=$(command -v rex)
 else
-  rex_cli=
-  check rex
+  rex_cli=$(command -v rex) || rex_cli=
 fi
-if [[ -n $rex_cli && $require_pane -eq 1 ]]; then
+if [[ $rex_cli != /* || ! -f $rex_cli || ! -x $rex_cli ]] ||
+  ! "$rex_cli" whoami --help >/dev/null 2>&1; then
+  missing 'Rex CLI with whoami (set RAT_REX to its absolute executable path if needed)'
+elif [[ $require_pane -eq 1 ]]; then
   if [[ -n ${REX_BLOCK:-} ]] && "$rex_cli" whoami --json >/dev/null 2>&1; then
     printf 'OK      connected Rex pane\n'
   else
-    printf 'MISSING live Rex pane: run this inside the affected pane\n' >&2
-    errors=$((errors + 1))
+    missing 'live Rex pane: run this inside the affected pane'
   fi
+else
+  printf 'OK      Rex CLI\n'
 fi
-printf 'Compare installed tool versions to the README. Hook trust is checked in Codex, not here.\n'
+
 [[ $errors -eq 0 ]]
