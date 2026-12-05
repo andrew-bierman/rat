@@ -4,3 +4,10 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.89"
 publish = false
+
+[features]
+acp-wire = ["dep:agent-client-protocol", "dep:futures"]
+
+[dependencies]
+agent-client-protocol = { version = "=5.6.1", features = ["process"], optional = true }
+futures = { version = "=0.3.32", optional = true }
