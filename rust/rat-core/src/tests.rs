@@ -1,0 +1,137 @@
+use super::*;
+use std::{fs, path::PathBuf, sync::{Arc, Mutex}, time::{SystemTime, UNIX_EPOCH}};
+
+const ID: &str = "acp-original";
+
+#[derive(Default)]
+struct Calls {
+    created: usize,
+    restores: Vec<String>,
+    prompts: Vec<String>,
+}
+
+#[derive(Clone, Default)]
+struct Fake {
+    calls: Arc<Mutex<Calls>>,
+    deny_resume: bool,
+    fail_prompt: bool,
+}
+
+impl Acp for Fake {
+    fn new_session(&mut self) -> Result<String, Failure> {
+        self.calls.lock().unwrap().created += 1;
+        Ok(ID.into())
+    }
+
+    fn restore_exact(&mut self, id: &str) -> Result<(), Failure> {
+        self.calls.lock().unwrap().restores.push(id.into());
+        if self.deny_resume || id != ID {
+            return Err(Failure::ResumeUnavailable);
+        }
+        Ok(())
+    }
+
+    fn prompt(&mut self, id: &str, text: &str) -> Result<String, Failure> {
+        assert_eq!(id, ID);
+        self.calls.lock().unwrap().prompts.push(text.into());
+        if self.fail_prompt {
+            return Err(Failure::AgentFailed);
+        }
+        Ok(format!("reply to {text}"))
+    }
+}
+
+struct Fixture(PathBuf);
+
+impl Fixture {
+    fn new(name: &str) -> Self {
+        let stamp = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_nanos();
+        let dir = std::env::temp_dir().join(format!("rat-{name}-{}-{stamp}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        Self(dir)
+    }
+
+    fn journal(&self) -> PathBuf {
+        self.0.join("session")
+    }
+}
+
+impl Drop for Fixture {
+    fn drop(&mut self) {
+        fs::remove_dir_all(&self.0).ok();
+    }
+}
+
+fn origin() -> RexOrigin {
+    RexOrigin {
+        host: "rex-host".into(),
+        session: "rex-session".into(),
+        pane: "rex-agent-pane".into(),
+    }
+}
+
+#[test]
+fn two_view_cursors_one_owner_and_exact_reopen() {
+    let fixture = Fixture::new("replay");
+    let path = fixture.journal();
+    let fake = Fake::default();
+    let mut owner = Session::create(&path, origin(), fake.clone()).unwrap();
+
+    // SwiftUI reads the first turn, while the HTML view first attaches after turn two.
+    owner.submit("one\n🍎").unwrap();
+    let swift_cursor = owner.replay(0).unwrap().len();
+    owner.submit("two").unwrap();
+    let html_history = owner.replay(0).unwrap();
+    assert_eq!(html_history.len(), 2);
+    assert_eq!(owner.replay(swift_cursor).unwrap(), &html_history[1..]);
+
+    assert!(matches!(Session::create(&path, origin(), fake.clone()), Err(Failure::Storage(_))));
+    assert!(matches!(Session::reopen(&path, origin(), fake.clone()), Err(Failure::Storage(_))));
+    assert!(fake.calls.lock().unwrap().restores.is_empty());
+    drop(owner);
+
+    let mut wrong_origin = origin();
+    wrong_origin.session = "other-session".into();
+    assert!(matches!(Session::reopen(&path, wrong_origin, fake.clone()), Err(Failure::BindingMismatch)));
+
+    let mut reopened = Session::reopen(&path, origin(), fake.clone()).unwrap();
+    assert_eq!(reopened.binding(), (&origin(), ID));
+    assert_eq!(reopened.replay(0).unwrap()[0].reply, "reply to one\n🍎");
+    assert_eq!(reopened.replay(swift_cursor).unwrap()[0].prompt, "two");
+    reopened.submit("three").unwrap();
+
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(calls.created, 1);
+    assert_eq!(calls.restores, [ID]);
+    assert_eq!(calls.prompts, ["one\n🍎", "two", "three"]);
+}
+
+#[test]
+fn unavailable_resume_never_creates() {
+    let fixture = Fixture::new("unavailable");
+    let path = fixture.journal();
+    let fake = Fake { deny_resume: true, ..Fake::default() };
+    drop(Session::create(&path, origin(), fake.clone()).unwrap());
+    let before = fs::read(&path).unwrap();
+    assert!(matches!(Session::reopen(&path, origin(), fake.clone()), Err(Failure::ResumeUnavailable)));
+    assert_eq!(before, fs::read(&path).unwrap());
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(calls.created, 1);
+    assert_eq!(calls.restores, [ID]);
+}
+
+#[test]
+fn failed_turn_is_visible_and_never_retried_implicitly() {
+    let fixture = Fixture::new("pending");
+    let path = fixture.journal();
+    let fake = Fake { fail_prompt: true, ..Fake::default() };
+    let mut owner = Session::create(&path, origin(), fake.clone()).unwrap();
+    assert!(matches!(owner.submit("uncertain"), Err(Failure::AgentFailed)));
+    assert!(matches!(owner.submit("retry"), Err(Failure::UnresolvedTurn)));
+    drop(owner);
+    assert!(matches!(Session::reopen(&path, origin(), fake.clone()), Err(Failure::UnresolvedTurn)));
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(calls.created, 1);
+    assert_eq!(calls.prompts, ["uncertain"]);
+    assert!(calls.restores.is_empty());
+}

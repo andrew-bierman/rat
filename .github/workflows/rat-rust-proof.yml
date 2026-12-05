@@ -1,0 +1,28 @@
+name: Rat Rust session proof
+
+on:
+  pull_request:
+    paths:
+      - 'rust/rat-core/**'
+      - '.github/workflows/rat-rust-proof.yml'
+      - 'docs/RUST-ACP-PROOF.md'
+  push:
+    branches: [main]
+    paths:
+      - 'rust/rat-core/**'
+      - '.github/workflows/rat-rust-proof.yml'
+      - 'docs/RUST-ACP-PROOF.md'
+
+permissions:
+  contents: read
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Test dependency-free proof
+        run: cargo test --manifest-path rust/rat-core/Cargo.toml --locked --offline
