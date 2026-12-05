@@ -32,6 +32,17 @@ test -x "$owner"
 
 Record the architectures and hashes with the tested source revision. This preflight reads the local artifacts and does not submit them for notarization.
 
+## Create a local archive
+
+In a fresh checkout of the exact revision you want to test, use the existing toolchain to build and archive the ACP app.
+
+```sh
+./scripts/setup.sh --with-acp
+./scripts/archive-local-app.sh dist/Rat.app
+```
+
+The archive command prints a new directory beside `Rat.app`. It contains the ad-hoc development ZIP, its SHA-256 checksum, and the signature report for the extracted copy. The app and nested owner must have matching architectures. Record the source revision at build time and keep the ZIP with its checksum and report.
+
 ## Verify the candidate
 
 - Run `./scripts/test-setup.sh` for the setup control flow, `swift test -Xswiftc -warnings-as-errors` for Swift, and `./scripts/smoke-packaged-hook.sh` for the packaged hook. The latter two build local artifacts. The packaged hook smoke uses the Swift-only bundle. Run it before packaging the ACP bundle you intend to inspect.
@@ -41,3 +52,6 @@ Record the architectures and hashes with the tested source revision. This prefli
 ## Inspect a future distribution candidate
 
 The checkout packaging script uses ad-hoc signing. The repository’s [release gates](AGENT-ADAPTERS.md#release-gates) call for Developer ID signing with hardened runtime, notarization, stapling, and a checksummed archive for each announced architecture. For an already prepared distribution bundle, inspect the signature with `codesign -dv --verbose=4`, validate the existing ticket with `xcrun stapler validate`, and assess the bundle with `spctl --assess --type execute --verbose=4` on a clean Mac. Compare `shasum -a 256` of each archive against its announced checksum and match the architectures and version to the tested commit. Record any missing evidence before declaring a distribution candidate ready.
+
+
+For an authorized production build, use a fresh checkout of the selected revision and build each announced architecture. Sign the nested `rat-rex-owner` first, then `Rat.app`, with Rat’s approved Developer ID Application identity, hardened runtime, and a secure timestamp. Verify both signatures before making the notarization ZIP. Submit that ZIP using the approved `notarytool` profile. After Apple accepts it, staple and validate the app, create a fresh distribution ZIP from the stapled bundle, and generate the checksum for that final ZIP. Extract it and repeat the signature, staple, and clean-Mac Gatekeeper checks before handing it off. Keep public source and licensing decisions separate from this build. [Apple’s notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
