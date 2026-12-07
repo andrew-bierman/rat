@@ -32,7 +32,7 @@ For the optional Rex palette command, load [`rex/rat.lua`](rex/rat.lua) from you
 
 ## Scope
 
-The timeline shows completed user and assistant messages. It skips injected context, reasoning, and tool events. The transcript format is tied to the supported Codex version and can change. Rat reads completed records, validates the transcript’s thread ID, and avoids forwarding input if the process or association changed. Use the native terminal for approval prompts and when Codex is busy. An embedded Rex view, remote transcripts, and additional harnesses are future work.
+The timeline shows completed user and assistant messages. It skips injected context, reasoning, and tool events. The transcript format is tied to the supported Codex version and can change. Rat reads completed records, validates the transcript’s thread ID, and avoids forwarding input if the process or association changed. Use the native terminal for approval prompts and when Codex is busy. Remote transcripts and additional harnesses are outside this slice.
 
 ```sh
 export TMPDIR="$HOME/.cache/rat/tmp"
@@ -41,3 +41,11 @@ swift test
 ```
 
 [Codex hooks](https://developers.openai.com/codex/hooks) · [Rex API](https://www.superlogical.com/rex/docs/reference/api)
+
+## Open a chat split inside Rex
+
+Install [RexWeb](https://github.com/acoyfellow/rexweb) first, then build Rat.app and copy it to `~/Applications/Rat.app`. Install the same Rat hook and load the Rex Lua file from the local setup above. Use **Open Rat Chat Beside Pane** from an already bound Codex pane. Closing the chat split leaves Codex running. The standalone **Open as Rat Chat** action is still available.
+
+The split uses the installed RexWeb pane, Python 3 from the Mac command line tools, and a loopback listener that lives only while the split is open. Set `RAT_PYTHON` to an absolute Python path if needed. The pane URL carries a temporary capability. Treat it as private while the pane is open.
+
+Both frontends use the `rat.transcript.v1` snapshot in RatCore. It contains the bound thread ID and ordered message IDs, roles, and text. To inspect the normalized JSON for a bound local pane, run `Rat transcript <session-id> <pane-id>` from the app bundle. Host paths, tool events, and injected context stay out of the export.

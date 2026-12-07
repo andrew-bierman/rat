@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rat</title>
+<style>
+  :root { color-scheme: light dark; font: 14px -apple-system, sans-serif; background: Canvas; color: CanvasText; }
+  body { margin: 0; display: grid; grid-template-rows: auto minmax(0, 1fr) auto; height: 100dvh; }
+  h1 { font-size: 15px; margin: 0; padding: 13px 16px; border-bottom: 1px solid color-mix(in srgb, CanvasText 15%, Canvas); }
+  main { overflow: auto; padding: 16px; }
+  article { max-width: 72ch; padding: 10px 12px; margin: 0 auto 10px; border-radius: 9px; }
+  article.user { background: color-mix(in srgb, AccentColor 12%, Canvas); }
+  h2 { margin: 0 0 6px; font-size: 12px; }
+  article p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.5; }
+  form { display: flex; gap: 8px; padding: 10px 16px 16px; align-items: end; }
+  textarea { box-sizing: border-box; flex: 1; min-width: 0; resize: vertical; font: inherit; padding: 8px; }
+  button { font: inherit; padding: 8px 12px; }
+  #status { margin: 4px 16px; font-size: 12px; }
+</style>
+<h1>Codex in Rex</h1>
+<main id="messages" aria-label="Conversation"></main>
+<section>
+  <p id="status" role="status">Loading conversation…</p>
+  <form>
+    <textarea aria-label="Message Codex" placeholder="Message Codex" rows="2"></textarea>
+    <button disabled>Send</button>
+  </form>
+</section>
+<script>
+  const token = location.hash.slice(1);
+  const auth = {'Authorization': 'Bearer ' + token};
+  const main = document.querySelector('main');
+  const status = document.querySelector('#status');
+  const form = document.querySelector('form');
+  const field = form.querySelector('textarea');
+  const button = form.querySelector('button');
+  let previous = '', ready = false, sending = false;
+
+  async function refresh() {
+    try {
+      const response = await fetch('/messages', {headers: auth, cache: 'no-store'});
+      if (!response.ok) throw response.status;
+      const json = await response.text();
+      if (previous !== json) {
+        const nearBottom = main.scrollHeight - main.scrollTop - main.clientHeight < 50;
+        const snapshot = JSON.parse(json);
+        if (snapshot.schema !== "rat.transcript.v1") throw 503;
+        const nodes = snapshot.turns.map(turn => {
+          const article = document.createElement('article');
+          article.className = turn.role === 'user' ? 'user' : 'assistant';
+          const author = document.createElement('h2');
+          author.textContent = turn.role === 'user' ? 'You' : 'Codex';
+          const content = document.createElement('p');
+          content.textContent = turn.text;
+          article.append(author, content);
+          return article;
+        });
+        main.replaceChildren(...nodes);
+        if (!previous || nearBottom) main.scrollTop = main.scrollHeight;
+        previous = json;
+      }
+      if (!ready) status.textContent = '';
+      ready = true;
+    } catch (error) {
+      ready = false;
+      status.textContent = error === 409 ? 'Codex changed threads. Open Rat from the new thread.'
+        : error === 403 ? 'Open Rat again from Rex.'
+        : 'Waiting for the local transcript…';
+    } finally {
+      button.disabled = sending || !ready;
+      setTimeout(refresh, 1200);
+    }
+  }
+  form.addEventListener('submit', async event => {
+    event.preventDefault();
+    if (!ready || sending || !field.value.trim()) return;
+    sending = true;
+    field.disabled = button.disabled = true;
+    status.textContent = '';
+    try {
+      const response = await fetch('/send', {
+        method: 'POST', headers: {...auth, 'Content-Type': 'application/json'},
+        body: JSON.stringify({text: field.value})
+      });
+      if (!response.ok) throw response.status;
+      field.value = '';
+    } catch (error) {
+      status.textContent = error === 400 ? 'Use a shorter message without control characters.'
+        : 'Check the Codex pane in Rex before retrying.';
+    } finally {
+      sending = false;
+      field.disabled = false;
+      button.disabled = !ready;
+      field.focus();
+    }
+  });
+  refresh();
+</script>

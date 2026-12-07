@@ -16,6 +16,28 @@ enum Rat {
                                    processIsAncestor: isAncestor)
             return
         }
+        if let operation = CommandLine.arguments.dropFirst().first,
+           ["pane", "bridge", "transcript"].contains(operation) {
+            let arguments = Array(CommandLine.arguments.dropFirst(2))
+            guard arguments.count == 2 else {
+                fputs("Usage: Rat \(operation) <Rex session ID> <Codex pane ID>\n", stderr)
+                exit(2)
+            }
+            do {
+                if operation == "pane" {
+                    try EmbeddedPane.open(session: arguments[0], pane: arguments[1])
+                } else {
+                    let bridge = try ConversationBridge(session: arguments[0], pane: arguments[1],
+                                                        registry: registry(), rex: configuration())
+                    if operation == "bridge" { try bridge.serve() }
+                    else { try bridge.export() }
+                }
+            } catch {
+                fputs("Rat: \(error.localizedDescription)\n", stderr)
+                exit(1)
+            }
+            return
+        }
         if CommandLine.arguments.dropFirst().first == "send" {
             let arguments = Array(CommandLine.arguments.dropFirst(2))
             guard arguments.count == 1,
@@ -197,19 +219,19 @@ private struct ConversationView: View {
         guard let binding = current else { return }
         let previous = loaded == binding.id ? lastModified : nil
         let result = await Task.detached(priority: .utility) {
-            Result { () -> (Date?, [Turn])? in
+            Result { () -> (Date?, TranscriptSnapshot)? in
                 let url = URL(fileURLWithPath: binding.transcript)
                 let modified = try url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
                 if let modified, modified == previous { return nil }
                 let data = try Data(contentsOf: url, options: .mappedIfSafe)
-                return (modified, try Transcript.read(data, thread: binding.thread))
+                return (modified, try Transcript.snapshot(data, thread: binding.thread))
             }
         }.value
         guard selected == binding.id else { return }
         switch result {
         case .success(let snapshot):
-            if let (modified, currentTurns) = snapshot {
-                if turns != currentTurns { turns = currentTurns }
+            if let (modified, current) = snapshot {
+                if turns != current.turns { turns = current.turns }
                 lastModified = modified
                 loaded = binding.id
             }
