@@ -1,0 +1,154 @@
+# Releasing Rat
+
+This runbook covers standalone Rat for macOS with Rex-owned ACP conversations. See the [go-live roadmap](ROADMAP.md) for the launch queue and the [release preflight](RELEASE-PREFLIGHT.md) for bundle checks.
+
+## Candidate and evidence
+
+| Gate | Evidence or next action |
+| --- | --- |
+| Source | `86ca1f855ca9b58cdfd2cf4b01d4015605e27b38` is the proposed code baseline, pending Mac acceptance. Its source bundle declares `0.1.0` build `1` with macOS 14 minimum. Pin the actual candidate before building. [Source plist](../scripts/Info.plist) |
+| Hosted macOS | Swift warnings-as-errors tests and the Swift-only packaged-hook smoke passed on the proposed baseline. The workflow leaves `RAT_TEST_OWNER` unset. [Swift job](https://github.com/andrew-bierman/rat/actions/runs/47572530936/job/145838391962) |
+| Linux checks | `scripts/test-setup.sh` passed in an offline sandbox with stubbed Apple tools. |
+| Native package and UI | Mac verifier to return the ACP bundle and fixture receipts, then qualify the selected harness in the standalone UI. See below. |
+| Channel and architectures | Andrew to confirm the release channel, supported architectures, and signing owner. Use the Developer ID archive as the working path. |
+| Distribution | Authorized Mac signer and clean-Mac verifier to return notarization, archive, and install receipts after channel selection. |
+
+## 1. Build and verify on a Mac
+
+On an authorized Mac, select **Xcode → Settings → Locations → Command Line Tools** if the tools are missing or pointing at the wrong installation. Confirm the selected tools with `xcode-select -p` and record `sw_vers`, `uname -m`, `swift --version`, `rustc --version`, `rex --version`, and `python3 --version`. Use a fresh detached worktree from the private Rat repository. Replace the proposed SHA only when the candidate owner records the new selection and its checks.
+
+Run each shell block on its own. A failed command stops that block and returns control to your shell. Continue only after the block succeeds.
+
+```sh
+(
+  set -eu
+  candidate=86ca1f855ca9b58cdfd2cf4b01d4015605e27b38
+  git fetch origin main
+  git worktree add --detach ../rat-release "$candidate"
+  cd ../rat-release
+  checkout_sha=$(git rev-parse HEAD)
+  test "$checkout_sha" = "$candidate"
+  checkout_status=$(git status --porcelain)
+  test -z "$checkout_status"
+  printf 'Build checkout SHA: %s\n' "$checkout_sha"
+  python=$(command -v python3)
+  ./scripts/test-setup.sh
+  ./scripts/smoke-packaged-hook.sh
+  ./scripts/setup.sh --with-acp
+  RAT_TEST_OWNER="$PWD/dist/Rat.app/Contents/MacOS/rat-rex-owner" \
+  RAT_TEST_PYTHON="$python" \
+  swift test -Xswiftc -warnings-as-errors
+)
+```
+
+Run the hook smoke before the ACP build because it rebuilds the Swift-only bundle. Return the line showing `OwnerTests.testNativeOwnerLifecycle` executed and passed, plus the run’s test totals. The disposable fixture verifies exact Rex and ACP identity, approval and Stop, and rejects substituted or closed identities. A skipped fixture leaves this gate open. Inspect the newly built app and nested owner using the [preflight commands](RELEASE-PREFLIGHT.md#inspect-an-existing-local-build). Return the candidate SHA, host and toolchain versions, bundle version and build, architectures of both executables, both SHA-256 hashes, and the expected ad-hoc signature results.
+
+## 2. Exercise the standalone product UI
+
+The Mac UI verifier uses an agent-owned desktop and a disposable Rex server, with a fresh owner root and a trusted, versioned ACP harness. Point Rat at that server with `RAT_OWNER_REX_ENDPOINT` and `RAT_OWNER_ROOT`. Start with the [native ACP launcher and configuration](NATIVE-ACP.md#configure-new-conversation). Keep test messages harmless and use sanitized receipts.
+
+1. Open Rat and choose **New Conversation**. Send a prompt and observe streaming before the turn completes.
+2. Trigger a harmless tool permission. Reject once and confirm the action had no effect. Approve on a separate turn and confirm the expected effect. Press **Stop** during a turn, wait for **Stopped**, and send another prompt in the same session.
+3. Choose **Open in Rex** and verify focus lands in the original session and block. Quit and reopen Rat, select the conversation from **Rex Conversations**, and confirm the same owner, ACP session, and prior context. The Rex terminal should survive quitting Rat.
+4. Return the exact app commit, bundle hashes, harness name/version and inference mode, and per-flow results. Redact endpoints, credentials, and private transcript data. Repeat with an independently qualified harness before claiming its support.
+
+Use the [ACP harness matrix](ACP-HARNESS-MATRIX.md#remaining-launch-evidence) to distinguish owner fixture evidence from the product UI and real inference evidence needed for the release claim.
+
+## 3. Sign and notarize the Developer ID build
+
+Andrew confirms the architectures, signing owner, and distribution destination. In the Apple Developer account, the authorized signer opens **Certificates, Identifiers & Profiles → Certificates** and selects the approved **Developer ID Application** certificate for the team. If the certificate or its private key is missing, Andrew or the team account holder supplies approved signing access before this step. Verify the usable identity with `security find-identity -v -p codesigning`. Use the team’s approved `notarytool` Keychain profile and record the team and profile reference with the receipt without exposing credentials.
+
+For each selected architecture, run both blocks from the release checkout containing the verified ACP build (for example, `../rat-release` from step 1). Set `RAT_DEVELOPER_ID` and `RAT_NOTARY_PROFILE` to the approved identity and Keychain profile. Set `RAT_RELEASE_OUTPUT_DIR` to the absolute path of a new output directory per architecture, outside the release checkout. Set `RAT_NOTICE_DIR` to the absolute path of the prepared notice directory for that target. Verify that `lipo -archs` reports the declared architecture on both executables.
+
+```sh
+(
+  set -eu
+  : "${RAT_DEVELOPER_ID:?Select the approved Developer ID Application identity}"
+  : "${RAT_NOTARY_PROFILE:?Select the approved notarization profile}"
+  output=${RAT_RELEASE_OUTPUT_DIR:?Set the new absolute release output path}
+  app="$PWD/dist/Rat.app"
+  owner="$app/Contents/MacOS/rat-rex-owner"
+  candidate=$(git rev-parse HEAD)
+  mkdir "$output"
+  codesign --force --options runtime --timestamp --sign "$RAT_DEVELOPER_ID" "$owner"
+  codesign --force --options runtime --timestamp --sign "$RAT_DEVELOPER_ID" "$app"
+  codesign --verify --strict "$owner"
+  codesign --verify --deep --strict "$app"
+  codesign -dv --verbose=4 "$owner"
+  codesign -dv --verbose=4 "$app"
+  ditto -c -k --keepParent "$app" "$output/Rat-notary.zip"
+  xcrun notarytool submit "$output/Rat-notary.zip" --keychain-profile "$RAT_NOTARY_PROFILE" \
+    --wait --output-format plist > "$output/Rat-notary.plist"
+  notary_status=$(plutil -extract status raw -o - "$output/Rat-notary.plist")
+  printf 'Notarization status: %s\n' "$notary_status"
+  test "$notary_status" = Accepted
+  printf '%s\n' "$candidate" > "$output/Rat-candidate.sha"
+)
+```
+
+Keep `Rat-notary.plist` and `Rat-candidate.sha` with the signing receipt, along with the signing identity and bundle versions. Proceed to the next block after Apple returns `Accepted`. If Apple rejects the submission, use the ID in `Rat-notary.plist` to retrieve diagnostics with `xcrun notarytool log <submission-id> --keychain-profile "$RAT_NOTARY_PROFILE"` and resolve the findings before submitting a new archive. [Apple notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow)
+
+```sh
+(
+  set -eu
+  : "${RAT_NOTICE_DIR:?Prepare the applicable release notices}"
+  output=${RAT_RELEASE_OUTPUT_DIR:?Use the same absolute release output path}
+  app="$PWD/dist/Rat.app"
+  candidate=$(git rev-parse HEAD)
+  receipt_candidate=$(cat "$output/Rat-candidate.sha")
+  test "$candidate" = "$receipt_candidate"
+  notary_status=$(plutil -extract status raw -o - "$output/Rat-notary.plist")
+  test "$notary_status" = Accepted
+  xcrun stapler staple "$app"
+  xcrun stapler validate "$app"
+  cd "$output"
+  mkdir rat-distribution
+  ditto "$app" rat-distribution/Rat.app
+  ditto "$RAT_NOTICE_DIR" rat-distribution/Notices
+  ditto -c -k rat-distribution Rat.zip
+  shasum -a 256 Rat.zip > Rat.zip.sha256
+)
+```
+
+Include the applicable texts and notices from the [third-party inventory](THIRD-PARTY.md) with the production archive. Record the final archive size and checksum and the signed executable hashes.
+
+## 4. Verify the final archive on a clean Mac
+
+Transfer the final ZIP and checksum via the approved distribution route. Put the downloaded ZIP and checksum together, then run the checks on a clean Mac with its normal Gatekeeper settings and download quarantine intact. Set `RAT_CANDIDATE_SHA` to the full SHA in `Rat-candidate.sha` from the trusted signing receipt. Set `RAT_CANDIDATE_CHECKOUT` to the absolute path of a clean worktree of that candidate for the final Swift fixture.
+
+```sh
+(
+  set -eu
+  : "${RAT_CANDIDATE_SHA:?Use the full SHA from the signing receipt}"
+  : "${RAT_CANDIDATE_CHECKOUT:?Set the absolute fixture checkout path}"
+  shasum -a 256 -c Rat.zip.sha256
+  mkdir rat-verified
+  ditto -x -k Rat.zip rat-verified
+  app="$PWD/rat-verified/Rat.app"
+  owner="$app/Contents/MacOS/rat-rex-owner"
+  codesign --verify --strict "$owner"
+  codesign --verify --deep --strict "$app"
+  xcrun stapler validate "$app"
+  spctl --assess --type execute --verbose=4 "$app"
+  cd "$RAT_CANDIDATE_CHECKOUT"
+  checkout_sha=$(git rev-parse HEAD)
+  test "$checkout_sha" = "$RAT_CANDIDATE_SHA"
+  checkout_status=$(git status --porcelain)
+  test -z "$checkout_status"
+  printf 'Clean fixture checkout SHA: %s\n' "$checkout_sha"
+  python=$(command -v python3)
+  open "$app"
+  RAT_TEST_OWNER="$owner" RAT_TEST_PYTHON="$python" \
+  swift test -Xswiftc -warnings-as-errors
+)
+```
+
+Run the fixture from a clean checkout of the same candidate. Return matching checksums, signature and staple passes, an accepted Gatekeeper assessment, first launch, and the passing native lifecycle test with the extracted owner. Match the release tag and notes to the tested commit and return the receipt for each architecture. Andrew approves the destination and any public source, license, or distribution change before publishing.
+
+## If Andrew selects TestFlight
+
+The current shell build supports the Developer ID path. A TestFlight choice requires an approved Xcode archive target, signing and entitlements, an App Store Connect app record matching the bundle ID, a build number and a tester group. Andrew or the authorized account owner creates or confirms the app record in **App Store Connect → Apps**, then selects the approved team and signing settings in Xcode. After the archive target is available, choose **Product → Archive**, then **Distribute App** in Organizer. Use **TestFlight & App Store** or **TestFlight Internal Only** as appropriate, then upload under the selected team. In **App Store Connect → Apps → Rat → TestFlight**, wait for processing and add the build to the approved tester group after any required review. Return the processed build ID, tester group, and tester install and smoke receipt tied to the source commit. [Apple’s Xcode distribution guide](https://developer.apple.com/documentation/xcode/distributing-your-app-for-beta-testing-and-releases)
+
+## Roadmap merge handoff
+
+The publish stage opens the private documentation PR. Andrew, or a Rat maintainer with explicit merge authorization, checks the current PR head, review approval and the applicable CI results before merging. Record the canonical merged PR URL and [the lessons link](../AGENTS.md#rat-release-evidence) on the original roadmap bead `rat-kkj4`. The documentation merge and the tested app release each need their own receipt.
