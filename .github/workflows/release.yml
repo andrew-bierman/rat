@@ -1,0 +1,145 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release-macos:
+    runs-on: macos-15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Run setup checks and build ACP bundle
+        run: |
+          ./scripts/test-setup.sh
+          ./scripts/setup.sh --with-acp
+          swift test -Xswiftc -warnings-as-errors
+
+      - name: Import Developer ID certificate
+        env:
+          CERT_P12_BASE64: ${{ secrets.DEVELOPER_ID_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.DEVELOPER_ID_P12_PASSWORD }}
+        run: |
+          set -euo pipefail
+          [ -n "$CERT_P12_BASE64" ] && [ -n "$CERT_PASSWORD" ] || {
+            echo "::error::DEVELOPER_ID_P12_BASE64 and DEVELOPER_ID_P12_PASSWORD must be set"
+            exit 1
+          }
+          umask 077
+          kc="$RUNNER_TEMP/rat-release.keychain-db"
+          pw="$(openssl rand -hex 24)"
+          echo "::add-mask::$pw"
+          echo "::add-mask::$CERT_PASSWORD"
+          echo "RAT_KEYCHAIN=$kc" >> "$GITHUB_ENV"
+          printf '%s' "$CERT_P12_BASE64" | base64 --decode > "$RUNNER_TEMP/rat-cert.p12"
+          security create-keychain -p "$pw" "$kc"
+          security set-keychain-settings -lut 3600 "$kc"
+          security unlock-keychain -p "$pw" "$kc"
+          security import "$RUNNER_TEMP/rat-cert.p12" -k "$kc" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$pw" "$kc" >/dev/null
+          existing=()
+          while IFS= read -r k; do
+            existing+=("$(echo "$k" | tr -d '"' | xargs)")
+          done < <(security list-keychains -d user)
+          security list-keychains -d user -s "$kc" "${existing[@]}"
+          rm -f "$RUNNER_TEMP/rat-cert.p12"
+          identity="$(security find-identity -v -p codesigning "$kc" | awk '/Developer ID Application/ {print $2; exit}')"
+          [ -n "$identity" ] || {
+            echo "::error::No Developer ID Application identity in certificate"
+            exit 1
+          }
+          echo "RAT_CODESIGN_IDENTITY=$identity" >> "$GITHUB_ENV"
+
+      - name: Sign, notarize, staple, and package Rat.zip
+        env:
+          KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          ISSUER: ${{ secrets.MACOS_NOTARY_ISSUER }}
+          KEY_P8_BASE64: ${{ secrets.MACOS_NOTARY_KEY_P8_BASE64 }}
+        run: |
+          set -euo pipefail
+          [ -n "$KEY_ID" ] && [ -n "$ISSUER" ] && [ -n "$KEY_P8_BASE64" ] || {
+            echo "::error::MACOS_NOTARY_KEY_ID, MACOS_NOTARY_ISSUER, and MACOS_NOTARY_KEY_P8_BASE64 must be set"
+            exit 1
+          }
+          umask 077
+          echo "::add-mask::$KEY_P8_BASE64"
+          printf '%s' "$KEY_P8_BASE64" | base64 --decode > "$RUNNER_TEMP/rat-notary.p8"
+
+          app="$PWD/dist/Rat.app"
+          owner="$app/Contents/MacOS/rat-rex-owner"
+          out="$RUNNER_TEMP/rat-release"
+          mkdir -p "$out/notices" "$out/rat-distribution" "$out/rat-verified"
+          cp docs/THIRD-PARTY.md "$out/notices/THIRD-PARTY.md"
+          for f in LICENSE LICENSE.md LICENSE.txt; do
+            [ -f "$f" ] && cp "$f" "$out/notices/" || true
+          done
+
+          codesign --force --options runtime --timestamp --keychain "$RAT_KEYCHAIN" --sign "$RAT_CODESIGN_IDENTITY" "$owner"
+          codesign --force --options runtime --timestamp --keychain "$RAT_KEYCHAIN" --sign "$RAT_CODESIGN_IDENTITY" "$app"
+          codesign --verify --strict "$owner"
+          codesign --verify --deep --strict "$app"
+
+          ditto -c -k --keepParent "$app" "$out/Rat-notary.zip"
+          xcrun notarytool submit "$out/Rat-notary.zip" \
+            --key "$RUNNER_TEMP/rat-notary.p8" \
+            --key-id "$KEY_ID" \
+            --issuer "$ISSUER" \
+            --wait --output-format plist > "$out/Rat-notary.plist"
+          status=$(plutil -extract status raw -o - "$out/Rat-notary.plist")
+          echo "Notarization status: $status"
+          test "$status" = "Accepted"
+
+          xcrun stapler staple "$app"
+          xcrun stapler validate "$app"
+
+          ditto "$app" "$out/rat-distribution/Rat.app"
+          ditto "$out/notices" "$out/rat-distribution/Notices"
+          (cd "$out" && ditto -c -k rat-distribution Rat.zip && shasum -a 256 Rat.zip > Rat.zip.sha256)
+          (
+            cd "$out"
+            shasum -a 256 -c Rat.zip.sha256
+            ditto -x -k Rat.zip rat-verified
+            codesign --verify --strict "$out/rat-verified/Rat.app/Contents/MacOS/rat-rex-owner"
+            codesign --verify --deep --strict "$out/rat-verified/Rat.app"
+            xcrun stapler validate "$out/rat-verified/Rat.app"
+            spctl --assess --type execute --verbose=4 "$out/rat-verified/Rat.app"
+          )
+
+      - name: Upload release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rat-macos-arm64
+          path: |
+            ${{ runner.temp }}/rat-release/Rat.zip
+            ${{ runner.temp }}/rat-release/Rat.zip.sha256
+          if-no-files-found: error
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            "$RUNNER_TEMP/rat-release/Rat.zip" \
+            "$RUNNER_TEMP/rat-release/Rat.zip.sha256" \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
+
+      - name: Clean up temporary keychain and keys
+        if: always()
+        run: |
+          [ -z "${RAT_KEYCHAIN:-}" ] || security delete-keychain "$RAT_KEYCHAIN" || true
+          rm -f "$RUNNER_TEMP/rat-cert.p12" "$RUNNER_TEMP/rat-notary.p8"
