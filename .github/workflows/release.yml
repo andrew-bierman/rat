@@ -25,7 +25,8 @@ jobs:
       - name: Run setup checks and build ACP bundle
         run: |
           ./scripts/test-setup.sh
-          ./scripts/setup.sh --with-acp
+          # Build the ACP bundle directly on CI; check-setup.sh requires a live rex CLI.
+          ./scripts/build-app.sh --with-acp
           swift test -Xswiftc -warnings-as-errors
 
       - name: Import Developer ID certificate
