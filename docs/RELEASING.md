@@ -6,12 +6,12 @@ This runbook covers standalone Rat for macOS with Rex-owned ACP conversations. S
 
 | Gate | Evidence or next action |
 | --- | --- |
-| Source | `86ca1f855ca9b58cdfd2cf4b01d4015605e27b38` is the proposed code baseline, pending Mac acceptance. Its source bundle declares `0.1.0` build `1` with macOS 14 minimum. Pin the actual candidate before building. [Source plist](../scripts/Info.plist) |
-| Hosted macOS | Swift warnings-as-errors tests and the Swift-only packaged-hook smoke passed on the proposed baseline. The workflow leaves `RAT_TEST_OWNER` unset. [Swift job](https://github.com/andrew-bierman/rat/actions/runs/47572530936/job/145838391962) |
+| Source | `214b951b5b8017f8dd5c86927434ce31245652d0` (`origin/main` PR #42, tag `v0.1.0`) is the published and verified `v0.1.0` release commit, superseding `5ef3564` (#41) and stale tag target `ced227b` (#40). Its source bundle declares `0.1.0` build `1` with macOS 14 minimum. [Source plist](../scripts/Info.plist) |
+| Hosted macOS | `.github/workflows/release.yml` run `48460046148` (job `148857829199`) on `v0.1.0` (`214b951b5b8017f8dd5c86927434ce31245652d0`) succeeded, signed with `Developer ID Application: Bierman Collective LLC (666HGMV2LU)`, notarized (`Accepted`), stapled, and published [GitHub Release `v0.1.0`](https://github.com/andrew-bierman/rat/releases/tag/v0.1.0). |
 | Linux checks | `scripts/test-setup.sh` passed in an offline sandbox with stubbed Apple tools. |
-| Native package and UI | Mac verifier to return the ACP bundle and fixture receipts, then qualify the selected harness in the standalone UI. See below. |
-| Channel and architectures | Andrew to confirm the release channel, supported architectures, and signing owner. Use the Developer ID archive as the working path. |
-| Distribution | Authorized Mac signer and clean-Mac verifier to return notarization, archive, and install receipts after channel selection. |
+| Native package and UI | `v0.1.0` extracted `rat-rex-owner` passed `OwnerTests.testNativeOwnerLifecycle` (28.612s; 26/26 `swift test -j 3 -Xswiftc -warnings-as-errors`, 0 failures) on `macbook-pro`. See below for standalone UI qualification. |
+| Channel and architectures | Developer ID signed & notarized `Rat.zip` (`arm64` / macOS 27.2.1 `26B131` verified). |
+| Distribution | Verified on `macbook-pro` (`macOS 27.2.1`, `BuildVersion 26B131`, `arm64`): `Rat.zip` (`2385686` bytes, SHA-256 `72fd7c342fa996acb0b8b0af349a7bc273e94105e3ef6d9b52a0cf93bae19b1e`) checksum OK; `codesign --verify --strict` (`rat-rex-owner`) & `--deep --strict` (`Rat.app`) passed; `xcrun stapler validate` (`The validate action worked!`); `spctl --assess --type execute --verbose=4` (`accepted`, `source=Notarized Developer ID`); first-launch `open` launched and quit cleanly without Gatekeeper rejection. |
 
 ## 1. Build and verify on a Mac
 
@@ -22,7 +22,7 @@ Run each shell block on its own. A failed command stops that block and returns c
 ```sh
 (
   set -eu
-  candidate=86ca1f855ca9b58cdfd2cf4b01d4015605e27b38
+  candidate=5ef35646f322f8c9f0eb748ba1134975f71aec36
   git fetch origin main
   git worktree add --detach ../rat-release "$candidate"
   cd ../rat-release
