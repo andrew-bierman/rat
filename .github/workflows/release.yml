@@ -15,8 +15,6 @@ concurrency:
 jobs:
   release-macos:
     runs-on: macos-15
-    permissions:
-      contents: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -119,6 +117,18 @@ jobs:
             spctl --assess --type execute --verbose=4 "$out/rat-verified/Rat.app"
           )
 
+          owner_pkg="$out/rat-rex-owner-darwin-arm64"
+          mkdir -p "$owner_pkg"
+          cp "$out/rat-verified/Rat.app/Contents/MacOS/rat-rex-owner" "$owner_pkg/rat-rex-owner"
+          chmod 755 "$owner_pkg/rat-rex-owner"
+          cp "$out/notices/"* "$owner_pkg/"
+          (
+            cd "$out"
+            tar -czf rat-rex-owner-darwin-arm64.tar.gz rat-rex-owner-darwin-arm64
+            shasum -a 256 rat-rex-owner-darwin-arm64.tar.gz > rat-rex-owner-darwin-arm64.tar.gz.sha256
+            shasum -a 256 -c rat-rex-owner-darwin-arm64.tar.gz.sha256
+          )
+
       - name: Upload release artifacts
         uses: actions/upload-artifact@v4
         with:
@@ -126,21 +136,84 @@ jobs:
           path: |
             ${{ runner.temp }}/rat-release/Rat.zip
             ${{ runner.temp }}/rat-release/Rat.zip.sha256
+            ${{ runner.temp }}/rat-release/rat-rex-owner-darwin-arm64.tar.gz
+            ${{ runner.temp }}/rat-release/rat-rex-owner-darwin-arm64.tar.gz.sha256
           if-no-files-found: error
-
-      - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          gh release create "$GITHUB_REF_NAME" \
-            "$RUNNER_TEMP/rat-release/Rat.zip" \
-            "$RUNNER_TEMP/rat-release/Rat.zip.sha256" \
-            --title "$GITHUB_REF_NAME" \
-            --generate-notes
 
       - name: Clean up temporary keychain and keys
         if: always()
         run: |
           [ -z "${RAT_KEYCHAIN:-}" ] || security delete-keychain "$RAT_KEYCHAIN" || true
           rm -f "$RUNNER_TEMP/rat-cert.p12" "$RUNNER_TEMP/rat-notary.p8"
+
+  build-owner-linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Test and build rat-rex-owner (linux-x86_64)
+        run: |
+          set -euo pipefail
+          cargo test --manifest-path rust/rat-core/Cargo.toml --locked --features acp-wire
+          cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner
+
+          out="$RUNNER_TEMP/rat-owner-linux"
+          pkg="$out/rat-rex-owner-linux-x86_64"
+          mkdir -p "$pkg"
+          install -m 755 rust/rat-core/target/release/rat-rex-owner "$pkg/rat-rex-owner"
+          cp docs/THIRD-PARTY.md "$pkg/THIRD-PARTY.md"
+          for f in LICENSE LICENSE.md LICENSE.txt; do
+            [ -f "$f" ] && cp "$f" "$pkg/" || true
+          done
+          (
+            cd "$out"
+            tar -czf rat-rex-owner-linux-x86_64.tar.gz rat-rex-owner-linux-x86_64
+            sha256sum rat-rex-owner-linux-x86_64.tar.gz > rat-rex-owner-linux-x86_64.tar.gz.sha256
+            sha256sum -c rat-rex-owner-linux-x86_64.tar.gz.sha256
+          )
+
+      - name: Upload Linux owner artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: rat-rex-owner-linux-x86_64
+          path: |
+            ${{ runner.temp }}/rat-owner-linux/rat-rex-owner-linux-x86_64.tar.gz
+            ${{ runner.temp }}/rat-owner-linux/rat-rex-owner-linux-x86_64.tar.gz.sha256
+          if-no-files-found: error
+
+  publish-release:
+    needs: [release-macos, build-owner-linux]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download release artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
+      - name: Verify checksums
+        run: |
+          set -euo pipefail
+          cd release-assets
+          sha256sum -c Rat.zip.sha256
+          sha256sum -c rat-rex-owner-darwin-arm64.tar.gz.sha256
+          sha256sum -c rat-rex-owner-linux-x86_64.tar.gz.sha256
+
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            release-assets/Rat.zip \
+            release-assets/Rat.zip.sha256 \
+            release-assets/rat-rex-owner-darwin-arm64.tar.gz \
+            release-assets/rat-rex-owner-darwin-arm64.tar.gz.sha256 \
+            release-assets/rat-rex-owner-linux-x86_64.tar.gz \
+            release-assets/rat-rex-owner-linux-x86_64.tar.gz.sha256 \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes
