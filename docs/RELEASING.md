@@ -6,8 +6,8 @@ This runbook covers standalone Rat for macOS with Rex-owned ACP conversations. S
 
 | Gate | Evidence or next action |
 | --- | --- |
-| Source | `86ca1f855ca9b58cdfd2cf4b01d4015605e27b38` is the proposed code baseline, pending Mac acceptance. Its source bundle declares `0.1.0` build `1` with macOS 14 minimum. Pin the actual candidate before building. [Source plist](../scripts/Info.plist) |
-| Hosted macOS | Swift warnings-as-errors tests and the Swift-only packaged-hook smoke passed on the proposed baseline. The workflow leaves `RAT_TEST_OWNER` unset. [Swift job](https://github.com/andrew-bierman/rat/actions/runs/47572530936/job/145838391962) |
+| Source | `5ef35646f322f8c9f0eb748ba1134975f71aec36` (`origin/main` PR #41, with doc-only follow-up `214b951`) is the verified `v0.1.0` release candidate, replacing stale tag target `ced227b` (#40, which lacked `LICENSE` and the CI Rex fix). Its source bundle declares `0.1.0` build `1` with macOS 14 minimum. [Source plist](../scripts/Info.plist) |
+| Hosted macOS | `.github/workflows/release.yml` runs `48452249972`, `48451882128`, and `48451478494` on `5ef3564` (and `macos` CI on `5ef3564`/`214b951`) failed pre-job with 0 steps started due to GitHub Actions account billing/spending-limit block (`recent account payments have failed or your spending limit needs to be increased`), not a workflow YAML defect. All 5 signing/notary secrets are configured. Local `docs/RELEASING.md` Section 3 signing fallback is confirmed on `macbook-pro` (`Developer ID Application: Bierman Collective LLC (666HGMV2LU)`). |
 | Linux checks | `scripts/test-setup.sh` passed in an offline sandbox with stubbed Apple tools. |
 | Native package and UI | Mac verifier to return the ACP bundle and fixture receipts, then qualify the selected harness in the standalone UI. See below. |
 | Channel and architectures | Andrew to confirm the release channel, supported architectures, and signing owner. Use the Developer ID archive as the working path. |
@@ -22,7 +22,7 @@ Run each shell block on its own. A failed command stops that block and returns c
 ```sh
 (
   set -eu
-  candidate=86ca1f855ca9b58cdfd2cf4b01d4015605e27b38
+  candidate=5ef35646f322f8c9f0eb748ba1134975f71aec36
   git fetch origin main
   git worktree add --detach ../rat-release "$candidate"
   cd ../rat-release
