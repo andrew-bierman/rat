@@ -1,6 +1,6 @@
 # Rat go-live roadmap
 
-**Status** — Signed macOS release automation (`.github/workflows/release.yml`), MIT `LICENSE`, and `v0.1.0` (`ced227b`) are on `origin/main` (`5ef3564`). Mac candidate qualification, standalone UI E2E verification, signed archive dry-run verification, and clean-Mac distribution sign-off remain pending. The working launch scope is standalone Rat for macOS with Rex-owned ACP sessions.
+**Status** — Signed macOS release automation (`.github/workflows/release.yml`), MIT `LICENSE`, and `v0.1.0` (`ced227b`) are on `origin/main` (`ca7899d`). Mac candidate qualification (`rat-ohp5`), standalone `Rat.app` UI E2E verification (`rat-qw8y`, deterministic local ACP v1 fixture on `ca7899d`), and signed archive verification (`rat-t5zm`) have recorded receipts; clean-Mac distribution sign-off (`rat-b258`) and real-inference harness UI checks remain tracked in the queue. The working launch scope is standalone Rat for macOS with Rex-owned ACP sessions.
 
 ## Shipped and verified
 

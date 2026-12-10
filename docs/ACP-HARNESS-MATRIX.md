@@ -150,3 +150,20 @@ The existing qualification runners were rerun with the locally built Rust owner 
 | Gemini CLI 0.72.0 | PNG bytes absent from the mixed prompt’s provider payload | Exact marker | Filename and synthetic file contents present |
 
 The Gemini check records the gap as a known limit. It does not establish behavior for image-only prompts or every model route. The file-link check establishes reference forwarding for OpenCode and Claude. Gemini also included the linked fixture contents. No real files, credentials, product UI, or genuine inference were exercised. Claude’s updated runner also confirms Stop clears a pending write permission, keeps that file absent, and leaves the same session usable.
+
+## Standalone Rat.app UI E2E receipt
+
+Verified December 10, 2026 UTC on `macbook-pro` (`macOS 27.2.1`, `BuildVersion 26B131`, `arm64`, Swift `6.4.2`, Rust `1.94.0`, `rex 1.0.1` API revision `31`, `Python 3.15.2`) against candidate commit `ca7899d1d4a6cb7562ba3f10f98808f67fb8a250` (`com.andrewbierman.rat` `0.1.0` build `1`, ad-hoc signed for local E2E).
+
+- **Bundle SHA-256 (`Rat`)**: `0e65823b69a2ead591f5848ced0491f41c57d821dbc8f88cb85a1fefe100c48d`
+- **Bundle SHA-256 (`rat-rex-owner`)**: `5a98ed68bea8f7b6ec0b6647cc6e6232ea7bcd95caf0f5d81d71bee219c178e1`
+- **Harness & Inference Mode**: Deterministic local ACP v1 Python fixture (`protocolVersion: 1`, `sessionCapabilities.resume: {}`), disposable local Rex server (`--restore=false --no-fs`, `0700` owner root, raw socket path redacted), no external inference or credentials.
+- **Setup & Swift Suite**: `./scripts/test-setup.sh`, `./scripts/smoke-packaged-hook.sh`, `./scripts/setup.sh --with-acp`, and `swift test -j 3 -Xswiftc -warnings-as-errors` with bundled `rat-rex-owner` passed (`26/26`, `0` failures, `OwnerTests.testNativeOwnerLifecycle` in `21.635s`).
+
+| Flow | Requirement | Result | Sanitized Evidence |
+| --- | --- | --- | --- |
+| New Conversation & Streaming | `REQ-002` | PASS | Created Rex-owned ACP session in `Rat.app`; observed incremental streaming output before turn completion. |
+| Tool Permission Reject & Approve | `REQ-003` | PASS | Rejected `reject-once` turn with no marker side effect; approved `allow-once` turn and confirmed marker file creation. |
+| Stop & Continuation | `REQ-004` | PASS | Clicked Stop mid-turn, confirmed `session/cancel` and `Stopped.` state, then completed a follow-up prompt in the same ACP session. |
+| Open in Rex | `REQ-005` | PASS | Triggered `Open in Rex` targeting the originating Rex session and block without error. |
+| Quit, Reopen & Exact Restore | `REQ-006` | PASS | Quit `Rat.app` while Rex owner remained live; reopened `Rat.app`, selected the conversation from `Rex Conversations`, and verified exact owner, ACP session, prior transcript, and follow-up prompt. |
