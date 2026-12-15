@@ -7,7 +7,7 @@ mkdir -p "$TMPDIR"
 export CARGO_TARGET_DIR="$PWD/rust/rat-core/target"
 cargo build -j 3 --manifest-path rust/rat-core/Cargo.toml --locked --features acp-wire --bin rat-rex-owner
 owner="$CARGO_TARGET_DIR/debug/rat-rex-owner"
-for mode in lifecycle lifecycle-load rich-both chat; do
+for mode in lifecycle lifecycle-load rich-both rich-image rich-context rich-none chat; do
     echo "Running $mode"
     python3 -I -S rust/rat-core/tests/fixtures/rex_owner.py "$owner" "$mode"
 done
