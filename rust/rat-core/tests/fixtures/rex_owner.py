@@ -41,7 +41,7 @@ def stop(process):
             process.wait(timeout=5)
 
 
-def terminal_chat(chat, directory, env, *, reopen):
+def terminal_chat(chat, directory, env, prompt, key, expected):
     master, slave = pty.openpty()
     process = None
     try:
@@ -61,12 +61,11 @@ def terminal_chat(chat, directory, env, *, reopen):
                 if select.select([master], [], [], 0.2)[0]:
                     output.extend(os.read(master, 4096))
 
-        if not reopen:
-            expect(b"F7 Send")
-            os.write(master, b"denial\x1b[18~")  # F7
-            expect(b"Reject")
-            os.write(master, b"\x1bOQ")  # F2
-        expect(b"Rejected by you.")
+        expect(b"F7 Send")
+        os.write(master, prompt.encode() + b"\x1b[18~")  # F7
+        expect(b"F2 Reject")
+        os.write(master, key)
+        expect(expected)
         os.write(master, b"\x1b[21~")  # F10
         # macOS drains the slave before restoring terminal attributes on exit.
         deadline = time.monotonic() + 10
@@ -222,21 +221,34 @@ def exercise(root, binary, real, mode):
 
         if mode == "chat":
             if sys.platform == "darwin":
-                terminal_chat(chat, directory, env, reopen=False)
-                terminal_chat(chat, directory, env, reopen=True)
+                terminal_chat(chat, directory, env, "denial", b"\x1bOQ", b"Rejected by you.")
+                terminal_chat(chat, directory, env, "approval", b"\x1bOP", b"Allowed by you.")
+                terminal_chat(chat, directory, env, "interrupt", b"\x1b[19~", b"Stopped")
             else:
-                with connect("submit", text="denial") as stream:
+                for cursor, (prompt, option) in enumerate([("denial", "reject"), ("approval", "allow")], 1):
+                    with connect("submit", text=prompt) as stream:
+                        turn = until(pending_turn)
+                        question, = turn["permissions"]
+                        assert client("select_permission", turn_id=turn["id"],
+                                      permission_id=question["permission_id"],
+                                      option_id=option) == {"queued": True}
+                        assert receive(stream) == {"result": {"cursor": cursor}}
+                with connect("submit", text="interrupt") as stream:
                     turn = until(pending_turn)
-                    question, = turn["permissions"]
-                    assert client("select_permission", turn_id=turn["id"],
-                                  permission_id=question["permission_id"],
-                                  option_id="reject") == {"queued": True}
-                    assert receive(stream) == {"result": {"cursor": 1}}
-            assert client("submit", text="next") == {"cursor": 2}
-            denied, following = client("replay", cursor=0)["turns"]
+                    assert client("stop", turn_id=turn["id"]) == {"queued": True}
+                    assert receive(stream) == {"error": "ACP turn cancelled"}
+            stopped = client("events", cursor=0)["turn"]
+            assert stopped["stop_reason"] == "cancelled" and stopped["permissions"] == []
+            assert client("submit", text="next") == {"cursor": 4}
+            denied, allowed, interrupted, following = client("replay", cursor=0)["turns"]
             assert denied["prompt"] == "denial" and "Rejected by you." in denied["reply"]
+            assert allowed["prompt"] == "approval" and "Allowed by you." in allowed["reply"]
+            assert interrupted == {"prompt": "interrupt", "reply": "Streaming before permission… "}
             assert following["prompt"] == "next" and "Reply to next" in following["reply"]
-            assert audit.read_text().splitlines()[2:] == ["prompt:denial", "choice:reject", "prompt:next"]
+            lines = audit.read_text().splitlines()
+            assert lines[2:7] == ["prompt:denial", "choice:reject", "prompt:approval", "choice:allow",
+                                  "prompt:interrupt"], lines
+            assert sorted(lines[7:9]) == ["choice:cancelled", "stop"] and lines[9:] == ["prompt:next"], lines
             return
 
         if mode.startswith("rich-"):
