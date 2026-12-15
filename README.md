@@ -93,3 +93,15 @@ Stop and replay using a local ACP process and a Rex identity fixture.
 On macOS it also drives the curses chat with actual function keys in a
 pseudo-terminal. No live Rex server, provider credentials or desktop needed.
 Use a short XDG_CACHE_HOME if your home path approaches the Unix socket limit.
+
+The E2E matrix checks both full and partial attachment support, including
+rejection before an unsupported prompt reaches the agent. The macOS terminal
+test reopens the chat between rejection, approval and Stop, then checks that
+the same session accepts another prompt.
+
+On pull requests and pushes to main, the Installer workflow launches the
+pinned signed app in a fresh macOS account with Gatekeeper enabled. It runs
+the installed owner against the deterministic ACP and Rex fixtures, checks
+that an identical upgrade preserves the app, then uninstalls it. Real
+OpenCode inference, the native Rex lifecycle, Finder quarantine and the
+macOS 14 support floor still need their own [release receipts](docs/ROADMAP.md).
