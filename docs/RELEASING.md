@@ -14,6 +14,25 @@ This runbook covers standalone Rat for macOS with Rex-owned ACP conversations. S
 | Channel and architectures | Developer ID signed & notarized `Rat.zip` (`arm64` / macOS 27.2.1 `26B131` verified). |
 | Distribution | Verified on `macbook-pro` (`macOS 27.2.1`, `BuildVersion 26B131`, `arm64`): `Rat.zip` (`2385686` bytes, SHA-256 `72fd7c342fa996acb0b8b0af349a7bc273e94105e3ef6d9b52a0cf93bae19b1e`) checksum OK; `codesign --verify --strict` (`rat-rex-owner`) & `--deep --strict` (`Rat.app`) passed; `xcrun stapler validate` (`The validate action worked!`); `spctl --assess --type execute --verbose=4` (`accepted`, `source=Notarized Developer ID`); first-launch `open` launched and quit cleanly without Gatekeeper rejection. |
 
+## Installer release checks
+
+Use the [one-line commands](../README.md#install-rat-on-apple-silicon) or run one of these from the reviewed checkout with Rat closed.
+
+```sh
+scripts/install.sh
+scripts/install.sh upgrade
+scripts/install.sh rollback
+scripts/install.sh uninstall
+```
+
+The installer targets native arm64 macOS with Apple command line tools. Before advancing the release URL and SHA-256 together in `scripts/install.sh`, independently verify the published ZIP, its checksum file, the signing team, bundle ID, architecture, staple and Gatekeeper as described below. Refresh the fixture digest in `scripts/test-install.sh` and run it on Linux and macOS. Keep unsupported architectures closed until their archives have separate receipts.
+
+A changed release moves the verified current app to `~/Applications/.Rat-previous.app`. An identical upgrade preserves that backup. Rollback replaces the current app once. Uninstall removes both verified bundles. If an interrupted run leaves `~/Applications/.rat-install`, check for a live installer and recover any staged bundles before retrying. Never remove quarantine metadata.
+
+On 2026-12-14 the published arm64 v0.1.0 ZIP above passed install, identical upgrade and uninstall on macOS 27.2.1 (26B131) with a disposable HOME. The installer verified the release digest, Developer ID, architecture, staple and Gatekeeper before installation. A disposable HOME alone cannot establish first launch in a fresh account.
+
+[Clean-account first launch](https://github.com/andrew-bierman/rat/actions/runs/49482050744/job/152327677966) passed on 2026-12-15 UTC with installer revision `a84bbc688e86d0d35bd1ecc91c065f5705535157` and the published v0.1.0 archive. The fresh GitHub-hosted arm64 macOS 15.8.3 (24H241) account had no Rat installation or support directory. Gatekeeper reported assessments enabled. After installation, Launch Services opened the exact installed bundle and AppKit reported that it finished launching without interaction. No Gatekeeper prompt required a response. This covers the command-line download path only.
+
 ## 1. Build and verify on a Mac
 
 On an authorized Mac, select **Xcode → Settings → Locations → Command Line Tools** if the tools are missing or pointing at the wrong installation. Confirm the selected tools with `xcode-select -p` and record `sw_vers`, `uname -m`, `swift --version`, `rustc --version`, `rex --version`, and `python3 --version`. Use a fresh detached worktree from the private Rat repository. Replace the proposed SHA only when the candidate owner records the new selection and its checks.

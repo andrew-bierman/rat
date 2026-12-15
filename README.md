@@ -13,7 +13,25 @@ Rat ships two frontends on top of the shared Rust ACP owner (`rust/rat-core` →
 
 [See the full screenshot sequence](docs/screenshots/README.md) from a synthetic Rex session, including streaming, Stop, and reattachment.
 
-## Quick start on macOS
+## Install Rat on Apple silicon
+
+On macOS 14 or later with Apple command line tools, quit Rat and run this command to install the signed, notarized v0.1.0 app in `~/Applications`. Keep Rex and an ACP agent on PATH for conversations.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/andrew-bierman/rat/main/scripts/install.sh | /bin/bash
+```
+
+Open `~/Applications/Rat.app` in Finder. The [installer](scripts/install.sh) checks the pinned release checksum, Developer ID, arm64 executable, notarization staple and Gatekeeper assessment. It never requests sudo. Intel builds are unavailable.
+
+For maintenance, choose one command after quitting Rat. Upgrade follows the release pinned on main. Rollback consumes the previous copy. Uninstall removes both bundles and leaves conversation data alone.
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/andrew-bierman/rat/main/scripts/install.sh | /bin/bash -s -- upgrade
+curl -fsSL https://raw.githubusercontent.com/andrew-bierman/rat/main/scripts/install.sh | /bin/bash -s -- rollback
+curl -fsSL https://raw.githubusercontent.com/andrew-bierman/rat/main/scripts/install.sh | /bin/bash -s -- uninstall
+```
+
+## Build from source on macOS
 
 Bring **macOS 14+**, Apple developer tools with **Swift 5.9+**, **Rust and Cargo 1.89+**, a local **Rex** installation with its CLI, and an ACP agent. Run from the Rat checkout:
 

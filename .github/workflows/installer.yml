@@ -1,0 +1,46 @@
+name: Installer
+on:
+  pull_request:
+    paths:
+      - scripts/install.sh
+      - scripts/test-install.sh
+      - .github/workflows/installer.yml
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  first-launch:
+    runs-on: macos-15
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: scripts/test-install.sh
+      - name: Launch the published app on a fresh runner
+        run: |
+          sw_vers
+          uname -m
+          spctl --status
+          test ! -e "$HOME/Applications/Rat.app"
+          test ! -e "$HOME/Library/Application Support/Rat"
+          scripts/install.sh
+          app="$HOME/Applications/Rat.app"
+          open -n -g "$app" --env "RAT_OWNER_REX_ENDPOINT=unix://$RUNNER_TEMP/unused.sock"
+          swift - "$app" <<'SWIFT'
+          import AppKit
+          let expected = URL(fileURLWithPath: CommandLine.arguments[1]).resolvingSymlinksInPath()
+          for _ in 0..<60 {
+              let apps = NSRunningApplication.runningApplications(withBundleIdentifier: "com.andrewbierman.rat")
+              if let app = apps.first(where: { $0.bundleURL?.resolvingSymlinksInPath().path == expected.path }),
+                 app.isFinishedLaunching && !app.isTerminated {
+                  print("Installed Rat finished launching without interaction")
+                  guard app.terminate() else { fatalError("Could not quit Rat") }
+                  exit(0)
+              }
+              RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
+          }
+          fatalError("Installed Rat did not finish launching")
+          SWIFT
