@@ -84,3 +84,12 @@ From a local Rex terminal in your project, run `./scripts/rat-pane new /absolute
 The source build produces a local development app on macOS (`./scripts/build-app.sh --with-acp`) or a standalone `rat-rex-owner` binary on Linux and macOS (`cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner`). From a clean macOS checkout, run `./scripts/archive-local-app.sh dist/Rat.app` to produce a ZIP, SHA-256 checksum, and signature report. Tagged releases publish signed and notarized macOS `Rat.zip` alongside `rat-rex-owner-darwin-arm64.tar.gz` and `rat-rex-owner-linux-x86_64.tar.gz` with SHA-256 checksums. The [release preflight](docs/RELEASE-PREFLIGHT.md) covers exact-revision verification, Developer ID signing, notarization, and clean-Mac checks for distribution.
 
 [Verification commands](docs/RELEASE-PREFLIGHT.md#verify-the-candidate) · [Third-party dependencies and licenses](docs/THIRD-PARTY.md)
+
+## End-to-end tests
+
+Run `scripts/e2e` on Linux or macOS with Rust 1.89+ and Python 3.11+.
+It builds the owner and exercises recovery, attachments, tool permissions,
+Stop and replay using a local ACP process and a Rex identity fixture.
+On macOS it also drives the curses chat with actual function keys in a
+pseudo-terminal. No live Rex server, provider credentials or desktop needed.
+Use a short XDG_CACHE_HOME if your home path approaches the Unix socket limit.

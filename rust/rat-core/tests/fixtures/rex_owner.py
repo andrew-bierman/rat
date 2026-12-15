@@ -2,7 +2,9 @@
 import base64
 import json
 import os
+import pty
 import select
+import termios
 from pathlib import Path
 import shlex
 import shutil
@@ -39,6 +41,48 @@ def stop(process):
             process.wait(timeout=5)
 
 
+def terminal_chat(chat, directory, env, *, reopen):
+    master, slave = pty.openpty()
+    process = None
+    try:
+        termios.tcsetwinsize(slave, (30, 120))
+        process = subprocess.Popen(
+            [sys.executable, str(chat / "rex_chat.py"), "open", str(directory)],
+            stdin=slave, stdout=slave, stderr=slave,
+            env=dict(env, REX_BLOCK="block:viewer", TERM="xterm-256color", LANG="en_US.UTF-8"),
+        )
+
+        def expect(text):
+            output = bytearray()
+            deadline = time.monotonic() + 15
+            while text not in output:
+                if process.poll() is not None or time.monotonic() > deadline:
+                    raise AssertionError((text, output[-1200:]))
+                if select.select([master], [], [], 0.2)[0]:
+                    output.extend(os.read(master, 4096))
+
+        if not reopen:
+            expect(b"F7 Send")
+            os.write(master, b"denial\x1b[18~")  # F7
+            expect(b"Reject")
+            os.write(master, b"\x1bOQ")  # F2
+        expect(b"Rejected by you.")
+        os.write(master, b"\x1b[21~")  # F10
+        # macOS drains the slave before restoring terminal attributes on exit.
+        deadline = time.monotonic() + 10
+        while process.poll() is None:
+            if time.monotonic() >= deadline:
+                raise AssertionError("Chat did not close after F10")
+            if select.select([master], [], [], 0.1)[0]:
+                os.read(master, 4096)
+        assert process.returncode == 0
+    finally:
+        if process is not None:
+            stop(process)
+        os.close(master)
+        os.close(slave)
+
+
 def exercise(root, binary, real, mode):
     directory = root / "chat"
     audit = root / "audit"
@@ -54,6 +98,9 @@ def exercise(root, binary, real, mode):
         binary, str(directory), "create", sys.executable, "-I", "-S",
         str(Path(__file__).with_name("acp_agent.py")), str(audit), mode, str(root),
     ]
+    if mode == "chat":
+        chat = Path(__file__).resolve().parents[4] / "experiments" / "kittybrowser"
+        launch[-4:] = [str(chat / "rex_chat_agent.py"), str(audit), "saved-acp-session"]
     resume = [binary, str(directory), "resume"]
     elsewhere = root / "elsewhere"
     elsewhere.mkdir()
@@ -172,6 +219,25 @@ def exercise(root, binary, real, mode):
         else:
             for command in (resume, launch):
                 assert "Cannot claim Rat owner" in run(command, env=env, cwd=root, ok=False)
+
+        if mode == "chat":
+            if sys.platform == "darwin":
+                terminal_chat(chat, directory, env, reopen=False)
+                terminal_chat(chat, directory, env, reopen=True)
+            else:
+                with connect("submit", text="denial") as stream:
+                    turn = until(pending_turn)
+                    question, = turn["permissions"]
+                    assert client("select_permission", turn_id=turn["id"],
+                                  permission_id=question["permission_id"],
+                                  option_id="reject") == {"queued": True}
+                    assert receive(stream) == {"result": {"cursor": 1}}
+            assert client("submit", text="next") == {"cursor": 2}
+            denied, following = client("replay", cursor=0)["turns"]
+            assert denied["prompt"] == "denial" and "Rejected by you." in denied["reply"]
+            assert following["prompt"] == "next" and "Reply to next" in following["reply"]
+            assert audit.read_text().splitlines()[2:] == ["prompt:denial", "choice:reject", "prompt:next"]
+            return
 
         if mode.startswith("rich-"):
             image_allowed = mode in {"rich-both", "rich-image"}
@@ -387,5 +453,5 @@ def exercise(root, binary, real, mode):
             canary.close()
 
 
-with tempfile.TemporaryDirectory(prefix="rr-", dir="/tmp") as temp:
+with tempfile.TemporaryDirectory(prefix="rr-") as temp:
     exercise(Path(temp).resolve(), sys.argv[1], os.environ.get("RAT_TEST_REAL_REX") == "1", sys.argv[2])
