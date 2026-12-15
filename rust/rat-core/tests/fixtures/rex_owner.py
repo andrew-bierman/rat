@@ -68,7 +68,14 @@ def terminal_chat(chat, directory, env, *, reopen):
             os.write(master, b"\x1bOQ")  # F2
         expect(b"Rejected by you.")
         os.write(master, b"\x1b[21~")  # F10
-        assert process.wait(timeout=5) == 0
+        # macOS drains the slave before restoring terminal attributes on exit.
+        deadline = time.monotonic() + 10
+        while process.poll() is None:
+            if time.monotonic() >= deadline:
+                raise AssertionError("Chat did not close after F10")
+            if select.select([master], [], [], 0.1)[0]:
+                os.read(master, 4096)
+        assert process.returncode == 0
     finally:
         if process is not None:
             stop(process)
