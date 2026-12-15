@@ -134,6 +134,8 @@ Both routes stopped before launching Rat or starting an inference server. On bot
 
 On 27.2.1, `swift test -j 3 -Xswiftc -warnings-as-errors` passed 24 tests with zero failures. Two live owner tests skipped because `RAT_TEST_OWNER` was unset. This run supplies no new owner lifecycle or UI evidence.
 
+**December 15 recheck for `rat-e3gim-opencode`.** At roadmap revision `63914ffe36299909bd12db3179548f2bbfb9f847`, both Macs still returned the OpenCode version and digest above. Neither had a model in the checked Ollama, LM Studio or Hugging Face Hub stores. Spotlight found no GGUF or safetensors files on 27.2.1. On 27.0.1 Spotlight timed out, and a direct check of common model and download folders found none. Qualification remains open. Supply a local model with streaming and tool support before selecting and hashing the app and owner for a real UI run.
+
 ## Claude Code receipt
 
 The official macOS arm64 `claude-agent-acp` 0.115.0 archive bundles Claude Code 2.1.333. Both actual executables ran through the Rat owner from commit `3155ed9` (same Rust owner source as `b304fd1`). Only the Messages inference endpoint was synthetic. The runner checks both binary hashes before launch. [Pinned release](https://github.com/agentclientprotocol/claude-agent-acp/releases/tag/v0.115.0) · [Gateway routing](https://code.claude.com/docs/en/llm-gateway) · [Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)
