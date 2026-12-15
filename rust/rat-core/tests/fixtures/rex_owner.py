@@ -41,7 +41,7 @@ def stop(process):
             process.wait(timeout=5)
 
 
-def terminal_chat(chat, directory, env, prompt, key, expected):
+def terminal_chat(chat, directory, env, prompt, key, expected, *, prior=b""):
     master, slave = pty.openpty()
     process = None
     try:
@@ -52,16 +52,16 @@ def terminal_chat(chat, directory, env, prompt, key, expected):
             env=dict(env, REX_BLOCK="block:viewer", TERM="xterm-256color", LANG="en_US.UTF-8"),
         )
 
-        def expect(text):
+        def expect(*texts):
             output = bytearray()
             deadline = time.monotonic() + 15
-            while text not in output:
+            while not all(text in output for text in texts):
                 if process.poll() is not None or time.monotonic() > deadline:
-                    raise AssertionError((text, output[-1200:]))
+                    raise AssertionError((texts, output[-1200:]))
                 if select.select([master], [], [], 0.2)[0]:
                     output.extend(os.read(master, 4096))
 
-        expect(b"F7 Send")
+        expect(b"F7 Send", prior)
         os.write(master, prompt.encode() + b"\x1b[18~")  # F7
         expect(b"F2 Reject")
         os.write(master, key)
@@ -222,8 +222,10 @@ def exercise(root, binary, real, mode):
         if mode == "chat":
             if sys.platform == "darwin":
                 terminal_chat(chat, directory, env, "denial", b"\x1bOQ", b"Rejected by you.")
-                terminal_chat(chat, directory, env, "approval", b"\x1bOP", b"Allowed by you.")
-                terminal_chat(chat, directory, env, "interrupt", b"\x1b[19~", b"Stopped")
+                terminal_chat(chat, directory, env, "approval", b"\x1bOP", b"Allowed by you.",
+                              prior=b"Rejected by you.")
+                terminal_chat(chat, directory, env, "interrupt", b"\x1b[19~", b"Stopped",
+                              prior=b"Allowed by you.")
             else:
                 for cursor, (prompt, option) in enumerate([("denial", "reject"), ("approval", "allow")], 1):
                     with connect("submit", text=prompt) as stream:
