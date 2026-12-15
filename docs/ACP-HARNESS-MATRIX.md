@@ -119,6 +119,21 @@ For each route, record the exact Rat commit, adapter and bundled backend builds 
 
 The OpenCode receipts qualify the tested text flows through the owner for those two binary hashes. Full public compatibility remains pending until the required behaviors and capability limits are observed through Rat’s shipping surfaces on the pinned build.
 
+### Standalone local inference preflight (2026-12-14)
+
+Candidate `8d2e452a206fb684dce4dd4a7f770b7f535a3241`. Checked two arm64 Macs running macOS 27.0.1 (26A434) and 27.2.1 (26B131). The same prerequisites blocked both machines.
+
+| Harness | Installed production CLI | First unmet requirement |
+| --- | --- | --- |
+| OpenCode | 2.4.2 on both, SHA-256 `9b6f58a81c3f151496f7001fd355020e9e92e9b89681fade4c6f100e09bc8e2e` | No compatible local model found. |
+| goose | No `goose` on either PATH, no version or hash available | Missing CLI and local model. |
+
+Checked PATH for Ollama, llama-server and mlx_lm.server. None resolved. The Ollama, Hugging Face Hub and LM Studio model directories checked were absent or empty. The Mac running 27.2.1 had LM Studio with an empty model store. The OpenCode version checks used an empty environment with only PATH, a disposable HOME and temporary directory. No model downloads, hosted requests for inference, credentials or keyring access were needed.
+
+Both routes stopped before launching Rat or starting an inference server. On both initial launch and reopen, initialize/new, exact session restoration, streaming, approve, reject, cancel during permission and typed attachments remain untested. No capabilities were negotiated. Repeat the checklist above once the prerequisites are available.
+
+On 27.2.1, `swift test -j 3 -Xswiftc -warnings-as-errors` passed 24 tests with zero failures. Two live owner tests skipped because `RAT_TEST_OWNER` was unset. This run supplies no new owner lifecycle or UI evidence.
+
 ## Claude Code receipt
 
 The official macOS arm64 `claude-agent-acp` 0.115.0 archive bundles Claude Code 2.1.333. Both actual executables ran through the Rat owner from commit `3155ed9` (same Rust owner source as `b304fd1`). Only the Messages inference endpoint was synthetic. The runner checks both binary hashes before launch. [Pinned release](https://github.com/agentclientprotocol/claude-agent-acp/releases/tag/v0.115.0) · [Gateway routing](https://code.claude.com/docs/en/llm-gateway) · [Messages streaming](https://platform.claude.com/docs/en/build-with-claude/streaming)
