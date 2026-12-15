@@ -1,10 +1,8 @@
 name: Installer
 on:
   pull_request:
-    paths:
-      - scripts/install.sh
-      - scripts/test-install.sh
-      - .github/workflows/installer.yml
+  push:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -18,12 +16,15 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: scripts/test-install.sh
       - name: Launch the published app on a fresh runner
         run: |
           sw_vers
           uname -m
-          spctl --status
+          spctl --status | grep -Fx 'assessments enabled'
           test ! -e "$HOME/Applications/Rat.app"
           test ! -e "$HOME/Library/Application Support/Rat"
           scripts/install.sh
@@ -38,9 +39,32 @@ jobs:
                  app.isFinishedLaunching && !app.isTerminated {
                   print("Installed Rat finished launching without interaction")
                   guard app.terminate() else { fatalError("Could not quit Rat") }
-                  exit(0)
+                  for _ in 0..<40 {
+                      if app.isTerminated { exit(0) }
+                      RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.25))
+                  }
+                  fatalError("Rat did not quit")
               }
               RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.5))
           }
           fatalError("Installed Rat did not finish launching")
           SWIFT
+      - name: Exercise the installed owner with a deterministic ACP agent
+        run: |
+          app="$HOME/Applications/Rat.app"
+          owner="$app/Contents/MacOS/rat-rex-owner"
+          codesign --verify --strict "$owner"
+          shasum -a 256 "$app/Contents/MacOS/Rat" "$owner"
+          export TMPDIR="$HOME/.cache/rat-e2e"
+          mkdir -p "$TMPDIR"
+          python3 -I -S rust/rat-core/tests/fixtures/rex_owner.py "$owner" lifecycle
+      - name: Verify identical upgrade and uninstall
+        run: |
+          app="$HOME/Applications/Rat.app"
+          before=$(stat -f '%i' "$app")
+          scripts/install.sh upgrade
+          test "$(stat -f '%i' "$app")" = "$before"
+          test ! -e "$HOME/Applications/.Rat-previous.app"
+          scripts/install.sh uninstall
+          test ! -e "$app"
+          test ! -e "$HOME/Applications/.Rat-previous.app"
