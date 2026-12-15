@@ -41,7 +41,7 @@ def stop(process):
             process.wait(timeout=5)
 
 
-def terminal_chat(chat, directory, env, prompt, key, expected, *, prior=b""):
+def terminal_chat(chat, directory, env, prompt, key, *, prior=b"", reply=None, cancelled=None):
     master, slave = pty.openpty()
     process = None
     try:
@@ -65,7 +65,11 @@ def terminal_chat(chat, directory, env, prompt, key, expected, *, prior=b""):
         os.write(master, prompt.encode() + b"\x1b[18~")  # F7
         expect(b"F2 Reject")
         os.write(master, key)
-        expect(expected)
+        if cancelled is not None:
+            # Curses can repaint only the suffix of “Stopped” over “Stop requested”.
+            until(cancelled)
+        else:
+            expect(reply)
         os.write(master, b"\x1b[21~")  # F10
         # macOS drains the slave before restoring terminal attributes on exit.
         deadline = time.monotonic() + 10
@@ -221,11 +225,15 @@ def exercise(root, binary, real, mode):
 
         if mode == "chat":
             if sys.platform == "darwin":
-                terminal_chat(chat, directory, env, "denial", b"\x1bOQ", b"Rejected by you.")
-                terminal_chat(chat, directory, env, "approval", b"\x1bOP", b"Allowed by you.",
+                terminal_chat(chat, directory, env, "denial", b"\x1bOQ", reply=b"Rejected by you.")
+                terminal_chat(chat, directory, env, "approval", b"\x1bOP", reply=b"Allowed by you.",
                               prior=b"Rejected by you.")
-                terminal_chat(chat, directory, env, "interrupt", b"\x1b[19~", b"Stopped",
-                              prior=b"Allowed by you.")
+                def cancelled():
+                    turn = client("events", cursor=0)["turn"]
+                    return turn and not turn["active"] and turn["stop_reason"] == "cancelled"
+
+                terminal_chat(chat, directory, env, "interrupt", b"\x1b[19~",
+                              prior=b"Allowed by you.", cancelled=cancelled)
             else:
                 for cursor, (prompt, option) in enumerate([("denial", "reject"), ("approval", "allow")], 1):
                     with connect("submit", text=prompt) as stream:
