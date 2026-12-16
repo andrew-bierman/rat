@@ -53,7 +53,7 @@ For a Swift-only development bundle, use `./scripts/setup.sh`. The [legacy Codex
 
 On **Linux** and **macOS**, you can pair the standalone Rust ACP owner (`rat-rex-owner`) with the Python presenters in [`experiments/kittybrowser/`](experiments/kittybrowser/README.md).
 
-Build `rat-rex-owner` from source (Rust 1.89+) or download the prebuilt `rat-rex-owner-linux-x86_64.tar.gz` / `rat-rex-owner-darwin-arm64.tar.gz` archive from GitHub Releases:
+Build `rat-rex-owner` from source (Rust 1.89+; `v0.1.0` only ships `Rat.zip` and `Rat.zip.sha256`, while future releases add standalone `rat-rex-owner-linux-x86_64.tar.gz` / `rat-rex-owner-darwin-arm64.tar.gz` archives):
 
 ```sh
 cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner
@@ -77,21 +77,21 @@ From a local Rex terminal in your project, run `./scripts/rat-pane new /absolute
 | **SwiftUI in a Rex pane** | Native `terminal-app` integration | Configuration accepts this choice. Launch is blocked pending verified host binding. |
 | **HTML in KittyBrowser** | Compose, stream replies, approve or reject tools, and Stop in the same pane | Cross-OS presenter suite in [`experiments/kittybrowser/`](experiments/kittybrowser/HTML.md). Bring Python 3.9+, Chrome, KittyBrowser v0.3.0, and `rat-rex-owner`. |
 | **Terminal UI** | Interact with an ACP owner using terminal controls | Separate optional text interface in [`experiments/kittybrowser/`](experiments/kittybrowser/TERMINAL.md) paired with `rat-rex-owner`. |
-| **Linux & macOS ACP owner (`rat-rex-owner`)** | Run the Rust ACP owner binary and cross-OS test suite | Prebuilt `linux-x86_64` and `darwin-arm64` release archives, or build with Cargo via the [core instructions](rust/rat-core/README.md). |
+| **Linux & macOS ACP owner (`rat-rex-owner`)** | Run the Rust ACP owner binary and cross-OS test suite | Build from source with Cargo via the [core instructions](rust/rat-core/README.md) (`v0.1.0` ships `Rat.zip` only; future releases add `linux-x86_64` and `darwin-arm64` archives). |
 
 ## Build and distribution
 
-The source build produces a local development app on macOS (`./scripts/build-app.sh --with-acp`) or a standalone `rat-rex-owner` binary on Linux and macOS (`cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner`). From a clean macOS checkout, run `./scripts/archive-local-app.sh dist/Rat.app` to produce a ZIP, SHA-256 checksum, and signature report. Tagged releases publish signed and notarized macOS `Rat.zip` alongside `rat-rex-owner-darwin-arm64.tar.gz` and `rat-rex-owner-linux-x86_64.tar.gz` with SHA-256 checksums. The [release preflight](docs/RELEASE-PREFLIGHT.md) covers exact-revision verification, Developer ID signing, notarization, and clean-Mac checks for distribution.
+The source build produces a local development app on macOS (`./scripts/build-app.sh --with-acp`) or a standalone `rat-rex-owner` binary on Linux and macOS (`cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner`). From a clean macOS checkout, run `./scripts/archive-local-app.sh dist/Rat.app` to produce a ZIP, SHA-256 checksum, and signature report. Release `v0.1.0` publishes signed and notarized macOS `Rat.zip` and `Rat.zip.sha256`; future tagged releases add `rat-rex-owner-darwin-arm64.tar.gz` and `rat-rex-owner-linux-x86_64.tar.gz` with SHA-256 checksums. The [release preflight](docs/RELEASE-PREFLIGHT.md) covers exact-revision verification, Developer ID signing, notarization, and clean-Mac checks for distribution.
 
 [Verification commands](docs/RELEASE-PREFLIGHT.md#verify-the-candidate) · [Third-party dependencies and licenses](docs/THIRD-PARTY.md)
 
 ## End-to-end tests
 
-Run `scripts/e2e` on Linux or macOS with Rust 1.89+ and Python 3.11+.
+Run `scripts/e2e` on Linux or macOS with Rust 1.89+, Python 3.11+, and `rex` on `PATH`.
 It builds the owner and exercises recovery, attachments, tool permissions,
-Stop and replay using a local ACP process and a Rex identity fixture.
+Stop and replay using a local ACP process and a live disposable Rex server (`RAT_TEST_REAL_REX=1`).
 On macOS it also drives the curses chat with actual function keys in a
-pseudo-terminal. No live Rex server, provider credentials or desktop needed.
+pseudo-terminal. No provider credentials or desktop needed.
 Use a short XDG_CACHE_HOME if your home path approaches the Unix socket limit.
 
 The E2E matrix checks both full and partial attachment support, including
