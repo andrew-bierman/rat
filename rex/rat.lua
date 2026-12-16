@@ -8,26 +8,57 @@ local function encode(value)
   end))
 end
 
-rex.action {
-  name = "rat_open_chat",
-  title = "Open as Rat Chat",
-  description = "Open the originating local Codex pane in Rat.",
-  run = function(ctx)
-    if not ctx.block_id or not ctx.session_id or ctx.server then return end
-    local url = "rat://pane?session=" .. encode(ctx.session_id) .. "&id=" .. encode(ctx.block_id)
-    if type(launch_panel) == "function" then
-      local opened = launch_panel(ctx, url)
-      if opened == true then return end
-      if opened ~= false then error("Rat panel adapter must return true or false", 0) end
-    end
+local function register_open_chat(adapter)
+  rex.action {
+    name = "rat_open_chat",
+    title = "Open as Rat Chat",
+    description = "Open the originating local Codex pane in Rat.",
+    run = function(ctx)
+      if not ctx.block_id or not ctx.session_id or ctx.server then return end
+      local url = "rat://pane?session=" .. encode(ctx.session_id) .. "&id=" .. encode(ctx.block_id)
+      if type(adapter) == "function" then
+        local opened = adapter(ctx, url)
+        if opened == true then return end
+        if opened ~= false then error("Rat panel adapter must return true or false", 0) end
+      end
 
-    local _, err = rex.session.new_window {
-      focus = false,
-      layout = rex.layout.block {
-        flavor = "com.superlogical.terminal.shell",
-        options = { command = { "/usr/bin/open", url } },
-      },
-    }
-    if err then error(err, 0) end
-  end,
-}
+      local _, err = rex.session.new_window {
+        focus = false,
+        layout = rex.layout.block {
+          flavor = "com.superlogical.terminal.shell",
+          options = { command = { "/usr/bin/open", url } },
+        },
+      }
+      if err then error(err, 0) end
+    end,
+  }
+end
+
+if type(rex) == "table" and type(rex.action) == "function" then
+  register_open_chat(type(launch_panel) == "function" and launch_panel or nil)
+end
+
+local function load_rat_pane()
+  local source = debug and debug.getinfo and debug.getinfo(1, "S").source or ""
+  local dir = source:match("^@?(.*)/[^/]*$")
+  if dir and dir ~= "" then
+    local chunk, err = loadfile(dir .. "/rat_pane.lua")
+    if chunk then
+      return chunk()
+    end
+    error(err, 0)
+  end
+  return require("rat_pane")
+end
+
+local M = {}
+
+function M.setup(opts, _context)
+  opts = opts or {}
+  register_open_chat(type(opts.launch_panel) == "function" and opts.launch_panel or nil)
+  local register_pane = load_rat_pane()
+  register_pane(opts)
+  return M
+end
+
+return M

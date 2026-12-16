@@ -1,0 +1,98 @@
+# PixelGUI Chat in Rex
+
+`rat-chat` renders ACP conversations in a native WebView window inside Rex using PixelGUI (`@zenbu-labs/pixel`), React, Vercel AI Elements, and Apple Liquid Glass styling on macOS.
+
+## Architecture
+
+```
+rat-rex-owner (Rust ACP owner + Unix socket)
+  └── rat-chat (Bun binary: CLI, OwnerClient, loopback HTTP/SSE bridge)
+        └── PixelGUI <WebView>
+              └── React + Vercel AI Elements + Apple Liquid Glass UI
+```
+
+1. **`rat-rex-owner`** owns the ACP agent process and exposes a private Unix socket (`<state-dir>/sock`) for `discover`, `focus`, `resume`, and `request`.
+2. **`rat-chat`** (`packages/rat-chat`) connects to `rat-rex-owner`, starts a loopback HTTP/SSE bridge (`127.0.0.1` with per-run bearer token), and opens a PixelGUI `<WebView>` pointing at the bundled `rat-chat-web` frontend.
+3. **Frontend** (`packages/rat-chat-web`) renders streaming turns, tool calls, reasoning, and prompt input using React, Vercel AI Elements, and Apple Liquid Glass surfaces.
+
+## Building the `rat-chat` Binary
+
+Build the web bundle and compile the standalone `rat-chat` executable with Bun:
+
+```sh
+# 1. Build the frontend assets (packages/rat-chat-web)
+bun --cwd packages/rat-chat-web install
+bun --cwd packages/rat-chat-web run build
+
+# 2. Build/compile the standalone rat-chat binary (packages/rat-chat)
+bun --cwd packages/rat-chat install
+bun --cwd packages/rat-chat run build
+# Or compile directly with Bun:
+bun build --compile packages/rat-chat/src/cli.ts --outfile packages/rat-chat/dist/rat-chat
+```
+
+Ensure `rat-rex-owner` is also available on `PATH` (or pass `--owner /path/to/rat-rex-owner` / `RAT_REX_OWNER`):
+
+```sh
+cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner
+```
+
+## Installing with Amber
+
+Add `andrew-bierman/rat` to your `~/.config/rex/init.lua`:
+
+```lua
+amber.setup({
+  plugins = {
+    {
+      "andrew-bierman/rat",
+      build = 'cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner && mkdir -p "$AMBER_PREFIX/bin" && cp rust/rat-core/target/release/rat-rex-owner "$AMBER_PREFIX/bin/rat-rex-owner" && bun --cwd packages/rat-chat-web install && bun --cwd packages/rat-chat-web run build && bun --cwd packages/rat-chat install && bun --cwd packages/rat-chat run build && cp packages/rat-chat/dist/rat-chat "$AMBER_PREFIX/bin/rat-chat"',
+      opts = {
+        renderer = "auto",
+        transparent = true,
+        -- ssh = true, -- allow launching from remote Rex panes (ctx.server)
+      },
+    },
+  },
+})
+```
+
+Then install and build via Amber:
+
+```sh
+amber install
+amber build
+```
+
+This exposes three Rex actions:
+- `rat_open_chat` (**Open as Rat Chat**)
+- `rat_pane_new` (**Rat: New ACP Pane**, `args = { state = "string" }`)
+- `rat_pane_open` (**Rat: Reopen ACP Pane**, `args = { state = "string" }`)
+
+## Configuring `rex/rat_pane.lua` Directly
+
+### PixelGUI Mode
+
+```lua
+require("rat_pane") {
+  renderer = "pixel", -- "pixel" | "tui" | "auto" (default: "auto")
+  bin = "/absolute/path/to/rat-chat", -- optional; searches PATH and .amber/bin
+  transparent = true, -- optional; passes --transparent to rat-chat
+  ssh = false, -- optional; when true in pixel mode, allows remote ctx.server panes
+  owner = "/absolute/path/to/rat-rex-owner", -- optional; passes --owner on "new"
+  agent = { "/absolute/path/to/opencode", "acp" }, -- optional; passed after "--" on "new"
+}
+```
+
+### TUI / HTML Fallback Mode
+
+In `"auto"` mode (the default), `rat_pane.lua` prefers `rat-chat` if found via `options.bin`, `PATH`, or Amber's `.amber/bin`, and falls back to the legacy Python launcher (`rex_chat.py` / `html_chat.py` via `scripts/rat-pane`) when configured:
+
+```lua
+require("rat_pane") {
+  -- renderer = "auto", -- or "tui" to force legacy Python launcher
+  python = "/usr/bin/python3",
+  launcher = "/absolute/path/to/rat/scripts/rat-pane",
+  config = "/absolute/path/to/pane.json",
+}
+```

@@ -1,0 +1,134 @@
+import fs from "node:fs";
+import net from "node:net";
+import os from "node:os";
+import path from "node:path";
+import type { DiscoverResult, ReplayTurn, TurnSnapshot } from "../src/owner";
+
+export interface RecordedCall {
+  op: string;
+  [key: string]: unknown;
+}
+
+export interface MockOwnerController {
+  stateDir: string;
+  socketPath: string;
+  calls: RecordedCall[];
+  setTurn(turn: TurnSnapshot | null): void;
+  addHistory(turn: ReplayTurn): void;
+  resolveSubmit(result: { result?: { cursor: number }; error?: string }): void;
+  close(): Promise<void>;
+}
+
+export function makeTempStateDir(prefix = "rc"): string {
+  const base = process.env.TMPDIR || path.join(os.homedir(), ".cache", "rat-pixel", "tmp");
+  fs.mkdirSync(base, { recursive: true });
+  return fs.mkdtempSync(path.join(base, `${prefix}-`));
+}
+
+export async function startMockOwner(
+  initialDiscovery: Partial<DiscoverResult> = {},
+): Promise<MockOwnerController> {
+  const stateDir = makeTempStateDir("rc");
+  const socketPath = path.join(stateDir, "sock");
+  const calls: RecordedCall[] = [];
+  const history: ReplayTurn[] = [];
+  let currentTurn: TurnSnapshot | null = null;
+  let pendingSubmitResolve: ((res: { result?: { cursor: number }; error?: string }) => void) | null =
+    null;
+
+  const discovery: DiscoverResult = {
+    protocol_version: 1,
+    rex: { host: "local", session_id: "sess-1", block_id: "blk-1" },
+    acp_session_id: "acp-test-123",
+    prompt_capabilities: { image: true, embeddedContext: true, resourceLink: true },
+    ...initialDiscovery,
+  };
+
+  const server = net.createServer({ allowHalfOpen: true }, (socket) => {
+    const chunks: Buffer[] = [];
+    socket.on("data", (chunk) => chunks.push(typeof chunk === "string" ? Buffer.from(chunk) : chunk));
+    socket.on("end", () => {
+      let req: RecordedCall;
+      try {
+        req = JSON.parse(Buffer.concat(chunks).toString("utf8")) as RecordedCall;
+      } catch {
+        socket.end(JSON.stringify({ error: "Invalid JSON" }));
+        return;
+      }
+      calls.push(req);
+
+      if (req.op === "discover") {
+        socket.end(JSON.stringify({ result: discovery }));
+        return;
+      }
+
+      if (req.op === "replay") {
+        const cursor = typeof req.cursor === "number" ? req.cursor : 0;
+        const turns = history.slice(cursor);
+        socket.end(
+          JSON.stringify({
+            result: {
+              turns,
+              cursor: history.length,
+              more: false,
+            },
+          }),
+        );
+        return;
+      }
+
+      if (req.op === "events") {
+        socket.end(JSON.stringify({ result: { turn: currentTurn } }));
+        return;
+      }
+
+      if (req.op === "submit") {
+        pendingSubmitResolve = (res) => {
+          if (!socket.destroyed) {
+            socket.end(JSON.stringify(res));
+          }
+        };
+        return;
+      }
+
+      if (req.op === "select_permission" || req.op === "stop") {
+        socket.end(JSON.stringify({ result: { queued: true } }));
+        return;
+      }
+
+      socket.end(JSON.stringify({ error: `Unknown op: ${String(req.op)}` }));
+    });
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(socketPath, () => resolve());
+  });
+
+  return {
+    stateDir,
+    socketPath,
+    calls,
+    setTurn(turn) {
+      currentTurn = turn;
+    },
+    addHistory(turn) {
+      history.push(turn);
+    },
+    resolveSubmit(res) {
+      if (pendingSubmitResolve) {
+        const fn = pendingSubmitResolve;
+        pendingSubmitResolve = null;
+        fn(res);
+      }
+    },
+    async close() {
+      if (pendingSubmitResolve) {
+        pendingSubmitResolve({ error: "ACP turn cancelled" });
+        pendingSubmitResolve = null;
+      }
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+      fs.rmSync(stateDir, { recursive: true, force: true });
+    },
+  };
+}
