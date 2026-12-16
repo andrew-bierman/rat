@@ -41,7 +41,7 @@ def stop(process):
             process.wait(timeout=5)
 
 
-def terminal_chat(chat, directory, env, prompt, key, *, prior=b"", reply=None, cancelled=None):
+def terminal_chat(chat, directory, env, prompt, key, *, prior=b"", reply=None, cancelled=None, viewer_block="block:viewer"):
     master, slave = pty.openpty()
     process = None
     try:
@@ -49,7 +49,7 @@ def terminal_chat(chat, directory, env, prompt, key, *, prior=b"", reply=None, c
         process = subprocess.Popen(
             [sys.executable, str(chat / "rex_chat.py"), "open", str(directory)],
             stdin=slave, stdout=slave, stderr=slave,
-            env=dict(env, REX_BLOCK="block:viewer", TERM="xterm-256color", LANG="en_US.UTF-8"),
+            env=dict(env, REX_BLOCK=viewer_block, TERM="xterm-256color", LANG="en_US.UTF-8"),
         )
 
         def expect(*texts):
