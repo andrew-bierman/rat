@@ -29,10 +29,15 @@ def run(node, adapter, owner, rex, root):
     launcher.write_text("#!/bin/sh\nexec " + shlex.join([str(python), "-I", "-B", str(fixture)]) + ' "$@"\n')
     launcher.chmod(0o700)
     package_root = adapter.parents[3]
-    profile = root / "codex.sb"
-    profile.write_text(f'''(version 1)
+    if sys.platform == "darwin":
+        profile = root / "codex.sb"
+        profile.write_text(f'''(version 1)
 (allow default)
 (deny network* mach-lookup file-write*)
+(allow mach-lookup
+  (global-name "com.apple.cfprefsd.daemon")
+  (global-name "com.apple.cfprefsd.agent")
+  (global-name "com.apple.cfprefsd.daemon.system"))
 (deny file-read* (subpath "/Users") (subpath "/Volumes") (subpath "/private/tmp")
   (subpath "/private/var/folders") (subpath "/private/var/root") (subpath "/Library/Application Support")
   (subpath "/Library/Preferences") (subpath "/private/etc/codex"))
@@ -41,12 +46,14 @@ def run(node, adapter, owner, rex, root):
 (allow file-read-metadata (literal "/private/tmp") (literal "{root.parent}") (literal {json.dumps(str(package_root.parent))}))
 (allow file-write* (subpath "{root}") (literal "/dev/null"))
 ''')
-    sandbox = ["/usr/bin/sandbox-exec", "-f", str(profile)]
-    outside = root.parent / "outside.txt"
-    outside.write_text("synthetic outside marker")
-    probe = subprocess.run(sandbox + ["/bin/cat", str(outside)], cwd=work, env=env,
-                           capture_output=True, timeout=5)
-    assert probe.returncode and not probe.stdout and b"Operation not permitted" in probe.stderr, "sandbox allowed an outside read"
+        sandbox = ["/usr/bin/sandbox-exec", "-f", str(profile)]
+        outside = root.parent / "outside.txt"
+        outside.write_text("synthetic outside marker")
+        probe = subprocess.run(sandbox + ["/bin/cat", str(outside)], cwd=work, env=env,
+                               capture_output=True, timeout=5)
+        assert probe.returncode and not probe.stdout and b"Operation not permitted" in probe.stderr, "sandbox allowed an outside read"
+    else:
+        sandbox = []
     meta = json.loads((adapter.parent.parent / "package.json").read_text())
     assert meta["name"] == "@agentclientprotocol/codex-acp" and meta["version"] == "2.13.0", meta["name"]
     print(f"codex-acp {meta['version']}; entry_sha256={hashlib.sha256(adapter.read_bytes()).hexdigest()}", flush=True)
@@ -145,10 +152,13 @@ def exercise(root, session, block):
 
 
 if __name__ == "__main__":
-    if sys.platform != "darwin" or len(sys.argv) != 5:
-        sys.exit("Usage on macOS: codex.py NODE ADAPTER_ENTRY RAT_REX_OWNER REX")
+    if (sys.platform != "darwin" and not sys.platform.startswith("linux")) or len(sys.argv) != 5:
+        sys.exit("Usage on macOS/Linux: codex.py NODE ADAPTER_ENTRY RAT_REX_OWNER REX")
     binaries = [Path(arg).resolve(strict=True) for arg in sys.argv[1:]]
-    with TemporaryDirectory(prefix="ratcx-", dir="/private/tmp") as temp:
+    tmp_parent = "/private/tmp" if sys.platform == "darwin" else str(Path.home() / ".cache" / "rat-codex-acp")
+    if not sys.platform == "darwin":
+        Path(tmp_parent).mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix="ratcx-", dir=tmp_parent) as temp:
         root = Path(temp) / "run"
         root.mkdir()
         run(*binaries, root)
