@@ -225,7 +225,14 @@ def exercise(root, binary, real, mode):
 
         if mode == "chat":
             if sys.platform == "darwin":
-                viewer_block = block if real else "block:viewer"
+                if real:
+                    viewer = json.loads(run(rex + [
+                        "run", "-s", session, "-c", str(root), "--json", "--focus=false",
+                        "--shell=none", "--", "/bin/sleep", "120",
+                    ], env=env))
+                    viewer_block = viewer["block_ids"][0]
+                else:
+                    viewer_block = "block:viewer"
                 terminal_chat(chat, directory, env, "denial", b"\x1bOQ", reply=b"Rejected by you.",
                               viewer_block=viewer_block)
                 terminal_chat(chat, directory, env, "approval", b"\x1bOP", reply=b"Allowed by you.",
