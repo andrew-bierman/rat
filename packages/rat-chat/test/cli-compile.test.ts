@@ -13,6 +13,7 @@ import {
 } from "../src/cli";
 
 const BINARY_PATH = path.resolve(import.meta.dir, "../dist/rat-chat");
+const PIXEL_APP_PATH = path.resolve(import.meta.dir, "../dist/pixel-app.js");
 
 let mockOwner: MockOwnerController | null = null;
 
@@ -184,5 +185,52 @@ describe("compiled dist/rat-chat binary", () => {
       if (prevPath !== undefined) process.env.PATH = prevPath;
       else delete process.env.PATH;
     }
+  });
+
+  test("dist/pixel-app.js starts when process.versions.electron is present even via require()", async () => {
+    expect(fs.existsSync(PIXEL_APP_PATH)).toBe(true);
+    const built = fs.readFileSync(PIXEL_APP_PATH, "utf8");
+    expect(built).toContain("process.versions?.electron");
+
+    const mockPixelPrelude = [
+      `Bun.plugin({ name: "mock-pixel", setup(b) {`,
+      `b.module("@zenbu-labs/pixel", () => ({ exports: {`,
+      `createRoot: () => { console.log("PIXEL_STARTED"); return { render() {}, stop() {} }; },`,
+      `WebView: () => null`,
+      `}, loader: "object" }));`,
+      `} });`,
+    ].join(" ");
+
+    // Without process.versions.electron, require() must not auto-start
+    const nonElectronProc = Bun.spawn(
+      [process.execPath, "-e", `${mockPixelPrelude} require(${JSON.stringify(PIXEL_APP_PATH)});`],
+      {
+        env: { ...process.env, RAT_BRIDGE_URL: "http://127.0.0.1:1234" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const nonElectronOut = await new Response(nonElectronProc.stdout).text();
+    const nonElectronCode = await nonElectronProc.exited;
+    expect(nonElectronCode).toBe(0);
+    expect(nonElectronOut).not.toContain("PIXEL_STARTED");
+
+    // With process.versions.electron, require() must call startPixelApp()
+    const electronProc = Bun.spawn(
+      [
+        process.execPath,
+        "-e",
+        `Object.defineProperty(process.versions, "electron", { value: "35.0.0", configurable: true }); ${mockPixelPrelude} require(${JSON.stringify(PIXEL_APP_PATH)});`,
+      ],
+      {
+        env: { ...process.env, RAT_BRIDGE_URL: "http://127.0.0.1:1234" },
+        stdout: "pipe",
+        stderr: "pipe",
+      },
+    );
+    const electronOut = await new Response(electronProc.stdout).text();
+    const electronCode = await electronProc.exited;
+    expect(electronCode).toBe(0);
+    expect(electronOut).toContain("PIXEL_STARTED");
   });
 });
