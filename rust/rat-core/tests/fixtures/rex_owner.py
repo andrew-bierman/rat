@@ -225,15 +225,17 @@ def exercise(root, binary, real, mode):
 
         if mode == "chat":
             if sys.platform == "darwin":
-                terminal_chat(chat, directory, env, "denial", b"\x1bOQ", reply=b"Rejected by you.")
+                viewer_block = block if real else "block:viewer"
+                terminal_chat(chat, directory, env, "denial", b"\x1bOQ", reply=b"Rejected by you.",
+                              viewer_block=viewer_block)
                 terminal_chat(chat, directory, env, "approval", b"\x1bOP", reply=b"Allowed by you.",
-                              prior=b"Rejected by you.")
+                              prior=b"Rejected by you.", viewer_block=viewer_block)
                 def cancelled():
                     turn = client("events", cursor=0)["turn"]
                     return turn and not turn["active"] and turn["stop_reason"] == "cancelled"
 
                 terminal_chat(chat, directory, env, "interrupt", b"\x1b[19~",
-                              prior=b"Allowed by you.", cancelled=cancelled)
+                              prior=b"Allowed by you.", cancelled=cancelled, viewer_block=viewer_block)
             else:
                 for cursor, (prompt, option) in enumerate([("denial", "reject"), ("approval", "allow")], 1):
                     with connect("submit", text=prompt) as stream:
