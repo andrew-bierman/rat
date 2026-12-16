@@ -41,7 +41,7 @@ def stop(process):
             process.wait(timeout=5)
 
 
-def terminal_chat(chat, directory, env, prompt, key, *, prior=b"", reply=None, cancelled=None):
+def terminal_chat(chat, directory, env, prompt, key, *, prior=b"", reply=None, cancelled=None, viewer_block="block:viewer"):
     master, slave = pty.openpty()
     process = None
     try:
@@ -49,7 +49,7 @@ def terminal_chat(chat, directory, env, prompt, key, *, prior=b"", reply=None, c
         process = subprocess.Popen(
             [sys.executable, str(chat / "rex_chat.py"), "open", str(directory)],
             stdin=slave, stdout=slave, stderr=slave,
-            env=dict(env, REX_BLOCK="block:viewer", TERM="xterm-256color", LANG="en_US.UTF-8"),
+            env=dict(env, REX_BLOCK=viewer_block, TERM="xterm-256color", LANG="en_US.UTF-8"),
         )
 
         def expect(*texts):
@@ -225,15 +225,24 @@ def exercise(root, binary, real, mode):
 
         if mode == "chat":
             if sys.platform == "darwin":
-                terminal_chat(chat, directory, env, "denial", b"\x1bOQ", reply=b"Rejected by you.")
+                if real:
+                    viewer = json.loads(run(rex + [
+                        "run", "-s", session, "-c", str(root), "--json", "--focus=false",
+                        "--shell=none", "--", "/bin/sleep", "120",
+                    ], env=env))
+                    viewer_block = viewer["block_ids"][0]
+                else:
+                    viewer_block = "block:viewer"
+                terminal_chat(chat, directory, env, "denial", b"\x1bOQ", reply=b"Rejected by you.",
+                              viewer_block=viewer_block)
                 terminal_chat(chat, directory, env, "approval", b"\x1bOP", reply=b"Allowed by you.",
-                              prior=b"Rejected by you.")
+                              prior=b"Rejected by you.", viewer_block=viewer_block)
                 def cancelled():
                     turn = client("events", cursor=0)["turn"]
                     return turn and not turn["active"] and turn["stop_reason"] == "cancelled"
 
                 terminal_chat(chat, directory, env, "interrupt", b"\x1b[19~",
-                              prior=b"Allowed by you.", cancelled=cancelled)
+                              prior=b"Allowed by you.", cancelled=cancelled, viewer_block=viewer_block)
             else:
                 for cursor, (prompt, option) in enumerate([("denial", "reject"), ("approval", "allow")], 1):
                     with connect("submit", text=prompt) as stream:
