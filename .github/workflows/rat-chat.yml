@@ -1,0 +1,66 @@
+name: Rat Chat (Bun + PixelGUI)
+
+on:
+  pull_request:
+    paths:
+      - "packages/rat-chat/**"
+      - "packages/rat-chat-web/**"
+      - "rex/**"
+      - "init.lua"
+      - "scripts/test-rex-pane.sh"
+      - ".github/workflows/rat-chat.yml"
+  push:
+    branches: [main]
+    tags: ["v*"]
+    paths:
+      - "packages/rat-chat/**"
+      - "packages/rat-chat-web/**"
+      - "rex/**"
+      - "init.lua"
+      - "scripts/test-rex-pane.sh"
+      - ".github/workflows/rat-chat.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  bun-chat:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+
+      - name: Install LuaJIT for Rex plugin tests
+        run: brew install luajit
+
+      - name: Build and test rat-chat-web
+        working-directory: packages/rat-chat-web
+        run: |
+          bun install --frozen-lockfile
+          bun run build
+          bun test
+
+      - name: Typecheck, compile, and test rat-chat
+        working-directory: packages/rat-chat
+        run: |
+          bun install --frozen-lockfile --ignore-scripts
+          bun run typecheck
+          bun run build
+          bun test
+
+      - name: Test Rex plugin & Amber compatibility
+        run: scripts/test-rex-pane.sh
+
+      - name: Upload rat-chat-darwin-arm64 binary
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        run: cp packages/rat-chat/dist/rat-chat rat-chat-darwin-arm64
+
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        with:
+          name: rat-chat-darwin-arm64
+          path: rat-chat-darwin-arm64
