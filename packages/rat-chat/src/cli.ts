@@ -21,7 +21,7 @@ Commands:
   new     Start or connect to rat-rex-owner for <state-dir> and open PixelGUI
   open    Connect to an existing rat-rex-owner at <state-dir> and open PixelGUI
   serve   Start the loopback HTTP/SSE bridge and print { url, token, port } JSON
-  setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rat-chat/pixel
+  setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
 
 Options:
   --owner <bin>    Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
@@ -107,6 +107,11 @@ function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): 
 
 export function getPixelBootstrapDir(): string {
   const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  return path.join(dataHome, "rex-pixel");
+}
+
+export function getLegacyPixelBootstrapDir(): string {
+  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
   return path.join(dataHome, "rat-chat", "pixel");
 }
 
@@ -114,11 +119,12 @@ function hasPixelPackage(pkgDir: string): boolean {
   return fs.existsSync(path.join(pkgDir, "dist", "bootstrap.js"));
 }
 
-export function findPixelPackageDir(): string {
+export function findPixelPackageDir(
+  roots: string[] = [path.dirname(process.execPath), import.meta.dir, process.cwd()],
+): string {
   if (process.env.PIXEL_PACKAGE_DIR) {
     return path.resolve(process.env.PIXEL_PACKAGE_DIR);
   }
-  const roots = [path.dirname(process.execPath), import.meta.dir, process.cwd()];
   for (const start of roots) {
     const found = findDirUpwards(start, (dir) =>
       hasPixelPackage(path.join(dir, "node_modules", "@zenbu-labs", "pixel")),
@@ -130,6 +136,7 @@ export function findPixelPackageDir(): string {
 
   const extraCandidates = [
     path.join(getPixelBootstrapDir(), "node_modules", "@zenbu-labs", "pixel"),
+    path.join(getLegacyPixelBootstrapDir(), "node_modules", "@zenbu-labs", "pixel"),
     path.join(os.homedir(), ".bun", "install", "global", "node_modules", "@zenbu-labs", "pixel"),
     "/opt/homebrew/lib/node_modules/@zenbu-labs/pixel",
     "/usr/local/lib/node_modules/@zenbu-labs/pixel",
@@ -154,7 +161,7 @@ function runSetup(): number {
       manifestPath,
       JSON.stringify(
         {
-          name: "rat-chat-pixel-runtime",
+          name: "rex-pixel-runtime",
           private: true,
           trustedDependencies: ["@zenbu-labs/pixel"],
         },

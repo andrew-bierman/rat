@@ -32,7 +32,7 @@ bun --cwd packages/rat-chat run build
 ./packages/rat-chat/dist/rat-chat setup
 ```
 
-`rat-chat setup` installs `@zenbu-labs/pixel` into `~/.local/share/rat-chat/pixel` (respecting `XDG_DATA_HOME`), and `rat-chat` also auto-discovers `PIXEL_ELECTRON_APP`, `PIXEL_PACKAGE_DIR`, local `node_modules`, and global Bun/Homebrew installs.
+`rat-chat setup` installs `@zenbu-labs/pixel` into `~/.local/share/rex-pixel` (respecting `XDG_DATA_HOME`), and `rat-chat` also auto-discovers `~/.local/share/rat-chat/pixel` (legacy fallback), `PIXEL_ELECTRON_APP`, `PIXEL_PACKAGE_DIR`, local `node_modules`, and global Bun/Homebrew installs.
 
 Ensure `rat-rex-owner` is also available on `PATH` (or pass `--owner /path/to/rat-rex-owner` / `RAT_REX_OWNER`):
 

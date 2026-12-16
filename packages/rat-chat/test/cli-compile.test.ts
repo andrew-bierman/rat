@@ -1,8 +1,14 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { startMockOwner, type MockOwnerController } from "./mock-owner";
-import { findPixelPackageDir, getPixelBootstrapDir, parseCliArgs } from "../src/cli";
+import {
+  findPixelPackageDir,
+  getLegacyPixelBootstrapDir,
+  getPixelBootstrapDir,
+  parseCliArgs,
+} from "../src/cli";
 
 const BINARY_PATH = path.resolve(import.meta.dir, "../dist/rat-chat");
 
@@ -89,9 +95,42 @@ describe("compiled dist/rat-chat binary", () => {
 
       process.env.XDG_DATA_HOME = "/Users/andrewbierman/.cache/rat-pixel/xdg-test";
       expect(getPixelBootstrapDir()).toBe(
+        "/Users/andrewbierman/.cache/rat-pixel/xdg-test/rex-pixel",
+      );
+      expect(getLegacyPixelBootstrapDir()).toBe(
         "/Users/andrewbierman/.cache/rat-pixel/xdg-test/rat-chat/pixel",
       );
     } finally {
+      if (prevPkgDir !== undefined) process.env.PIXEL_PACKAGE_DIR = prevPkgDir;
+      else delete process.env.PIXEL_PACKAGE_DIR;
+      if (prevXdg !== undefined) process.env.XDG_DATA_HOME = prevXdg;
+      else delete process.env.XDG_DATA_HOME;
+    }
+  });
+
+  test("findPixelPackageDir prefers <xdg>/rex-pixel over <xdg>/rat-chat/pixel", () => {
+    const prevPkgDir = process.env.PIXEL_PACKAGE_DIR;
+    const prevXdg = process.env.XDG_DATA_HOME;
+    const cacheBase = path.join(os.homedir(), ".cache", "rex-pixel", "tmp");
+    fs.mkdirSync(cacheBase, { recursive: true });
+    const tmpXdg = fs.mkdtempSync(path.join(cacheBase, "rat-chat-xdg-"));
+    try {
+      delete process.env.PIXEL_PACKAGE_DIR;
+      process.env.XDG_DATA_HOME = tmpXdg;
+
+      const sharedPkg = path.join(tmpXdg, "rex-pixel", "node_modules", "@zenbu-labs", "pixel");
+      const legacyPkg = path.join(tmpXdg, "rat-chat", "pixel", "node_modules", "@zenbu-labs", "pixel");
+      fs.mkdirSync(path.join(sharedPkg, "dist"), { recursive: true });
+      fs.mkdirSync(path.join(legacyPkg, "dist"), { recursive: true });
+      fs.writeFileSync(path.join(sharedPkg, "dist", "bootstrap.js"), "");
+      fs.writeFileSync(path.join(legacyPkg, "dist", "bootstrap.js"), "");
+
+      expect(findPixelPackageDir([])).toBe(sharedPkg);
+
+      fs.rmSync(path.join(tmpXdg, "rex-pixel"), { recursive: true, force: true });
+      expect(findPixelPackageDir([])).toBe(legacyPkg);
+    } finally {
+      fs.rmSync(tmpXdg, { recursive: true, force: true });
       if (prevPkgDir !== undefined) process.env.PIXEL_PACKAGE_DIR = prevPkgDir;
       else delete process.env.PIXEL_PACKAGE_DIR;
       if (prevXdg !== undefined) process.env.XDG_DATA_HOME = prevXdg;
