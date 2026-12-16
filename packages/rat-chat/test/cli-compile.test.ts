@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import { startMockOwner, type MockOwnerController } from "./mock-owner";
+import { findPixelPackageDir, getPixelBootstrapDir, parseCliArgs } from "../src/cli";
 
 const BINARY_PATH = path.resolve(import.meta.dir, "../dist/rat-chat");
 
@@ -73,6 +74,28 @@ describe("compiled dist/rat-chat binary", () => {
     } finally {
       proc.kill("SIGTERM");
       await proc.exited;
+    }
+  });
+
+  test("parseCliArgs supports setup and findPixelPackageDir respects PIXEL_PACKAGE_DIR and XDG_DATA_HOME", () => {
+    expect(parseCliArgs(["setup"]).command).toBe("setup");
+
+    const prevPkgDir = process.env.PIXEL_PACKAGE_DIR;
+    const prevXdg = process.env.XDG_DATA_HOME;
+    try {
+      process.env.PIXEL_PACKAGE_DIR = "/tmp/custom-pixel-pkg";
+      expect(findPixelPackageDir()).toBe("/tmp/custom-pixel-pkg");
+      delete process.env.PIXEL_PACKAGE_DIR;
+
+      process.env.XDG_DATA_HOME = "/Users/andrewbierman/.cache/rat-pixel/xdg-test";
+      expect(getPixelBootstrapDir()).toBe(
+        "/Users/andrewbierman/.cache/rat-pixel/xdg-test/rat-chat/pixel",
+      );
+    } finally {
+      if (prevPkgDir !== undefined) process.env.PIXEL_PACKAGE_DIR = prevPkgDir;
+      else delete process.env.PIXEL_PACKAGE_DIR;
+      if (prevXdg !== undefined) process.env.XDG_DATA_HOME = prevXdg;
+      else delete process.env.XDG_DATA_HOME;
     }
   });
 });

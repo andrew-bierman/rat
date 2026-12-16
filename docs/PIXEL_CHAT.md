@@ -17,19 +17,22 @@ rat-rex-owner (Rust ACP owner + Unix socket)
 
 ## Building the `rat-chat` Binary
 
-Build the web bundle and compile the standalone `rat-chat` executable with Bun:
+Both the frontend (`packages/rat-chat-web`, using Bun's native bundler + `bun-plugin-tailwind`) and the host/bridge (`packages/rat-chat`, using `Bun.serve` + `bun build --compile`) are pure Bun:
 
 ```sh
-# 1. Build the frontend assets (packages/rat-chat-web)
+# 1. Build the frontend assets with Bun + Tailwind v4
 bun --cwd packages/rat-chat-web install
 bun --cwd packages/rat-chat-web run build
 
-# 2. Build/compile the standalone rat-chat binary (packages/rat-chat)
+# 2. Build/compile the standalone rat-chat binary (embeds the web assets)
 bun --cwd packages/rat-chat install
 bun --cwd packages/rat-chat run build
-# Or compile directly with Bun:
-bun build --compile packages/rat-chat/src/cli.ts --outfile packages/rat-chat/dist/rat-chat
+
+# 3. Bootstrap the PixelGUI Electron runtime (if using the prebuilt binary standalone)
+./packages/rat-chat/dist/rat-chat setup
 ```
+
+`rat-chat setup` installs `@zenbu-labs/pixel` into `~/.local/share/rat-chat/pixel` (respecting `XDG_DATA_HOME`), and `rat-chat` also auto-discovers `PIXEL_ELECTRON_APP`, `PIXEL_PACKAGE_DIR`, local `node_modules`, and global Bun/Homebrew installs.
 
 Ensure `rat-rex-owner` is also available on `PATH` (or pass `--owner /path/to/rat-rex-owner` / `RAT_REX_OWNER`):
 

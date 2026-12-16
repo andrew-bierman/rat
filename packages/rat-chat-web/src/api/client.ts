@@ -67,7 +67,7 @@ export function resolveAuthToken(options?: AuthTokenOptions): string | null {
 }
 
 export function isMockMode(): boolean {
-  if (typeof import.meta !== "undefined" && import.meta.env?.VITE_MOCK === "1") {
+  if ((globalThis as { __RAT_MOCK__?: boolean }).__RAT_MOCK__ === true) {
     return true;
   }
   if (typeof window !== "undefined") {

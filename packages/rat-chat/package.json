@@ -11,6 +11,9 @@
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
+  "trustedDependencies": [
+    "@zenbu-labs/pixel"
+  ],
   "dependencies": {
     "@zenbu-labs/pixel": "latest",
     "react": "~19.2.0"

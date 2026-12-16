@@ -1,6 +1,7 @@
 #!/usr/bin/env bun
-import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { OwnerClient } from "./owner";
 import { startBridgeServer } from "./server";
@@ -13,12 +14,14 @@ Usage:
   rat-chat new <state-dir> [--owner <bin>] [--transparent] [-- <agent> ...]
   rat-chat open <state-dir> [--transparent]
   rat-chat serve <state-dir> [--port <n>]
+  rat-chat setup
   rat-chat --help | --version
 
 Commands:
   new     Start or connect to rat-rex-owner for <state-dir> and open PixelGUI
   open    Connect to an existing rat-rex-owner at <state-dir> and open PixelGUI
   serve   Start the loopback HTTP/SSE bridge and print { url, token, port } JSON
+  setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rat-chat/pixel
 
 Options:
   --owner <bin>    Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
@@ -29,7 +32,7 @@ Options:
 `;
 
 interface ParsedArgs {
-  command: "new" | "open" | "serve" | "help" | "version";
+  command: "new" | "open" | "serve" | "setup" | "help" | "version";
   stateDir?: string;
   ownerBin: string;
   transparent: boolean;
@@ -50,6 +53,9 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   const agentArgs = dashDash >= 0 ? argv.slice(dashDash + 1) : [];
 
   const cmd = mainArgs[0];
+  if (cmd === "setup") {
+    return { command: "setup", ownerBin: "rat-rex-owner", transparent: false, port: 0, agentArgs: [] };
+  }
   if (cmd !== "new" && cmd !== "open" && cmd !== "serve") {
     throw new Error(`Unknown command "${cmd}". Run "rat-chat --help" for usage.`);
   }
@@ -99,22 +105,83 @@ function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): 
   }
 }
 
-function findPixelPackageDir(): string {
+export function getPixelBootstrapDir(): string {
+  const dataHome = process.env.XDG_DATA_HOME || path.join(os.homedir(), ".local", "share");
+  return path.join(dataHome, "rat-chat", "pixel");
+}
+
+function hasPixelPackage(pkgDir: string): boolean {
+  return fs.existsSync(path.join(pkgDir, "dist", "bootstrap.js"));
+}
+
+export function findPixelPackageDir(): string {
   if (process.env.PIXEL_PACKAGE_DIR) {
     return path.resolve(process.env.PIXEL_PACKAGE_DIR);
   }
   const roots = [path.dirname(process.execPath), import.meta.dir, process.cwd()];
   for (const start of roots) {
     const found = findDirUpwards(start, (dir) =>
-      fs.existsSync(path.join(dir, "node_modules", "@zenbu-labs", "pixel", "dist", "bootstrap.js")),
+      hasPixelPackage(path.join(dir, "node_modules", "@zenbu-labs", "pixel")),
     );
     if (found) {
       return path.join(found, "node_modules", "@zenbu-labs", "pixel");
     }
   }
+
+  const extraCandidates = [
+    path.join(getPixelBootstrapDir(), "node_modules", "@zenbu-labs", "pixel"),
+    path.join(os.homedir(), ".bun", "install", "global", "node_modules", "@zenbu-labs", "pixel"),
+    "/opt/homebrew/lib/node_modules/@zenbu-labs/pixel",
+    "/usr/local/lib/node_modules/@zenbu-labs/pixel",
+  ];
+  for (const candidate of extraCandidates) {
+    if (hasPixelPackage(candidate)) {
+      return candidate;
+    }
+  }
+
   throw new Error(
-    "Could not locate @zenbu-labs/pixel in node_modules. Run `bun install` in packages/rat-chat.",
+    "Could not locate @zenbu-labs/pixel runtime. Run `rat-chat setup` or set PIXEL_PACKAGE_DIR / PIXEL_ELECTRON_APP.",
   );
+}
+
+function runSetup(): number {
+  const dir = getPixelBootstrapDir();
+  fs.mkdirSync(dir, { recursive: true });
+  const manifestPath = path.join(dir, "package.json");
+  if (!fs.existsSync(manifestPath)) {
+    fs.writeFileSync(
+      manifestPath,
+      JSON.stringify(
+        {
+          name: "rat-chat-pixel-runtime",
+          private: true,
+          trustedDependencies: ["@zenbu-labs/pixel"],
+        },
+        null,
+        2,
+      ) + "\n",
+      "utf8",
+    );
+  }
+  process.stdout.write(`Installing @zenbu-labs/pixel runtime into ${dir}...\n`);
+  const res = spawnSync("bun", ["add", "@zenbu-labs/pixel"], {
+    cwd: dir,
+    stdio: "inherit",
+  });
+  if (res.status !== 0) {
+    return res.status ?? 1;
+  }
+  const postinstall = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "scripts", "postinstall.mjs");
+  const marker = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "electron", "dist", ".zenbu-electron-sha256");
+  if (fs.existsSync(postinstall) && !fs.existsSync(marker)) {
+    const postRes = spawnSync("node", [postinstall], { cwd: dir, stdio: "inherit" });
+    if (postRes.status !== 0) {
+      return postRes.status ?? 1;
+    }
+  }
+  process.stdout.write("PixelGUI runtime is ready.\n");
+  return 0;
 }
 
 function resolveAppExecutable(appPath: string): string {
@@ -259,6 +326,9 @@ async function main(): Promise<number> {
   if (parsed.command === "version") {
     process.stdout.write(`rat-chat ${VERSION}\n`);
     return 0;
+  }
+  if (parsed.command === "setup") {
+    return runSetup();
   }
 
   const stateDir = parsed.stateDir!;
