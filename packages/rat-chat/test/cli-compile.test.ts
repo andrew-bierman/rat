@@ -4,10 +4,12 @@ import os from "node:os";
 import path from "node:path";
 import { startMockOwner, type MockOwnerController } from "./mock-owner";
 import {
+  findJsRuntime,
   findPixelPackageDir,
   getLegacyPixelBootstrapDir,
   getPixelBootstrapDir,
   parseCliArgs,
+  resolvePixelBinPath,
 } from "../src/cli";
 
 const BINARY_PATH = path.resolve(import.meta.dir, "../dist/rat-chat");
@@ -135,6 +137,52 @@ describe("compiled dist/rat-chat binary", () => {
       else delete process.env.PIXEL_PACKAGE_DIR;
       if (prevXdg !== undefined) process.env.XDG_DATA_HOME = prevXdg;
       else delete process.env.XDG_DATA_HOME;
+    }
+  });
+
+  test("resolvePixelBinPath returns dist/bin.js when present and null when missing", () => {
+    const cacheBase = path.join(os.homedir(), ".cache", "rex-pixel", "tmp");
+    fs.mkdirSync(cacheBase, { recursive: true });
+    const tmpPkg = fs.mkdtempSync(path.join(cacheBase, "rat-chat-bin-"));
+    try {
+      expect(resolvePixelBinPath(tmpPkg)).toBeNull();
+
+      const distDir = path.join(tmpPkg, "dist");
+      fs.mkdirSync(distDir, { recursive: true });
+      const binPath = path.join(distDir, "bin.js");
+      fs.writeFileSync(binPath, "#!/usr/bin/env node\n");
+
+      expect(resolvePixelBinPath(tmpPkg)).toBe(binPath);
+    } finally {
+      fs.rmSync(tmpPkg, { recursive: true, force: true });
+    }
+  });
+
+  test("findJsRuntime finds executable bun or node in PATH", () => {
+    const prevPath = process.env.PATH;
+    const cacheBase = path.join(os.homedir(), ".cache", "rex-pixel", "tmp");
+    fs.mkdirSync(cacheBase, { recursive: true });
+    const tmpBin = fs.mkdtempSync(path.join(cacheBase, "rat-chat-path-"));
+    try {
+      const nodeBin = path.join(tmpBin, "node");
+      fs.writeFileSync(nodeBin, "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(nodeBin, 0o755);
+
+      process.env.PATH = tmpBin;
+      expect(findJsRuntime()).toBe(nodeBin);
+
+      const bunBin = path.join(tmpBin, "bun");
+      fs.writeFileSync(bunBin, "#!/bin/sh\nexit 0\n");
+      fs.chmodSync(bunBin, 0o755);
+      expect(findJsRuntime()).toBe(bunBin);
+
+      // Non-executable file should be skipped in favor of valid node
+      fs.chmodSync(bunBin, 0o644);
+      expect(findJsRuntime()).toBe(nodeBin);
+    } finally {
+      fs.rmSync(tmpBin, { recursive: true, force: true });
+      if (prevPath !== undefined) process.env.PATH = prevPath;
+      else delete process.env.PATH;
     }
   });
 });
