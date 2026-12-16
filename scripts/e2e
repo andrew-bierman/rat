@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
-unset RAT_TEST_REAL_REX RAT_TEST_CAPTURE_SWIFT
+export RAT_TEST_REAL_REX="${RAT_TEST_REAL_REX:-1}"
 cd "$(dirname "$0")/.."
 export TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/rat-e2e"
 mkdir -p "$TMPDIR"

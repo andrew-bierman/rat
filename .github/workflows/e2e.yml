@@ -20,4 +20,23 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Install verified Rex 1.0.1 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 120 https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-linux-amd64.tar.gz -o rex.tar.gz
+          echo '5edbd023e837b88cc376b547ac0c8408091930ba61cb941e5b429da1e22a19ac  rex.tar.gz' | sha256sum -c -
+          mkdir -p "$RUNNER_TEMP/rex-bin"
+          tar -xzf rex.tar.gz -C "$RUNNER_TEMP/rex-bin" rex
+          echo "$RUNNER_TEMP/rex-bin" >> "$GITHUB_PATH"
+      - name: Install verified Rex 1.0.1 (macOS)
+        if: runner.os == 'macOS'
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSL --retry 3 --max-time 120 https://blob.superlogical.com/download/rex/stable/fd6318a2a8b1aeb29f554dc25d55aaaa8febbdb0/rex-darwin-arm64.zip -o rex.zip
+          echo '66ffcdd147bd639cdf863b9cce2a3241091cba13080577c12000475673bb5d9f  rex.zip' | shasum -a 256 -c -
+          mkdir -p "$RUNNER_TEMP/rex-bin"
+          unzip -q rex.zip rex -d "$RUNNER_TEMP/rex-bin"
+          chmod +x "$RUNNER_TEMP/rex-bin/rex"
+          echo "$RUNNER_TEMP/rex-bin" >> "$GITHUB_PATH"
       - run: scripts/e2e
