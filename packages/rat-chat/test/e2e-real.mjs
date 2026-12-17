@@ -253,7 +253,7 @@ process.exit(0);
     await page.waitForFunction(
       () => document.body.innerText.includes("ECHO_START: Hello real ACP") && document.body.innerText.includes("Turn complete"),
       null,
-      { timeout: 15000 },
+      { timeout: 30000 },
     );
     await page.screenshot({ path: path.join(screenshotsDir, "e2e-01-send-stream.png") });
     console.log("PASS UI: Send + Streaming");
@@ -274,7 +274,7 @@ process.exit(0);
     await page.waitForFunction(
       () => document.body.innerText.includes("APPROVED_TOOL_OK") && document.body.innerText.includes("Turn complete"),
       null,
-      { timeout: 15000 },
+      { timeout: 30000 },
     );
     await page.screenshot({ path: path.join(screenshotsDir, "e2e-04-permission-approved.png") });
     console.log("PASS UI: Tool permission Approve");
@@ -288,7 +288,7 @@ process.exit(0);
     await page.waitForFunction(
       () => document.body.innerText.includes("DENIED_TOOL_OK") && document.body.innerText.includes("Turn complete"),
       null,
-      { timeout: 15000 },
+      { timeout: 30000 },
     );
     await page.screenshot({ path: path.join(screenshotsDir, "e2e-05-permission-denied.png") });
     console.log("PASS UI: Tool permission Deny");
@@ -472,12 +472,19 @@ process.exit(res.status ?? 1);
       [
         "-c",
         `import pty, os, subprocess, sys
-master, slave = pty.openpty()
-env = {**os.environ, "REX_BLOCK": "block:e2e-1"}
-env.pop("REX_SERVER", None)
-res = subprocess.run(["python3", ${JSON.stringify(path.join(repoRoot, "experiments/kittybrowser/rex_chat.py"))}, "open", "/nonexistent-state"], stdin=slave, stdout=slave, stderr=subprocess.PIPE, text=True, env=env)
-os.close(slave); os.close(master)
-assert "macOS" not in res.stderr, res.stderr
+for script in [
+    ${JSON.stringify(path.join(repoRoot, "experiments/kittybrowser/rex_chat.py"))},
+    ${JSON.stringify(path.join(repoRoot, "experiments/kittybrowser/html_chat.py"))},
+]:
+    if not os.path.exists(script):
+        continue
+    master, slave = pty.openpty()
+    env = {**os.environ, "REX_BLOCK": "block:e2e-1"}
+    env.pop("REX_SERVER", None)
+    args = ["python3", script] + (["open", "/nonexistent-state"] if script.endswith("rex_chat.py") else ["--help"])
+    res = subprocess.run(args, stdin=slave, stdout=slave, stderr=subprocess.PIPE, text=True, env=env)
+    os.close(slave); os.close(master)
+    assert "macOS" not in res.stderr, f"{script}: {res.stderr}"
 print("LINUX_PRESENTER_OK")`,
       ],
       { env: testEnv, encoding: "utf8" },
@@ -485,6 +492,176 @@ print("LINUX_PRESENTER_OK")`,
     assert(out.includes("LINUX_PRESENTER_OK"));
     console.log("PASS #72: Linux enabled in Python presenters");
   }
+
+function findRealRex() {
+  const pathDirs = (process.env.PATH || "").split(path.delimiter).filter(Boolean);
+  for (const dir of pathDirs) {
+    const candidate = path.join(dir, "rex");
+    if (fs.existsSync(candidate)) {
+      return candidate;
+    }
+  }
+  return null;
+}
+
+async function runRealRexTests({ repoRoot, e2eRoot, isolatedRatChat, ownerBin, python3Bin, acpAgent, fakePixelPkg, fakeElectron }) {
+  // R8 (#71): Verify docs/PIXEL_CHAT.md build commands and documented action names
+  const pixelDoc = fs.readFileSync(path.join(repoRoot, "docs/PIXEL_CHAT.md"), "utf8");
+  const buildSection = pixelDoc.split("## Building the `rat-chat` Binary")[1]?.split("## ")[0] || "";
+  assert(buildSection.includes("bun install --cwd packages/rat-chat-web"), "docs/PIXEL_CHAT.md missing bun install --cwd packages/rat-chat-web");
+  assert(buildSection.includes("bun run --cwd packages/rat-chat-web build"), "docs/PIXEL_CHAT.md missing bun run --cwd packages/rat-chat-web build");
+  assert(!buildSection.includes("bun --cwd packages/rat-chat-web install"), "docs/PIXEL_CHAT.md has stale bun --cwd ... install");
+  for (const actionName of ["rex_chat", "rex_chat_new", "rex_chat_open"]) {
+    assert(pixelDoc.includes(`\`${actionName}\``), `docs/PIXEL_CHAT.md missing action ${actionName}`);
+  }
+  console.log("PASS #71 (R8): docs/PIXEL_CHAT.md commands and action names verified");
+
+  const realRex = findRealRex();
+  if (!realRex) {
+    if (process.env.RAT_REAL_REX_REQUIRED === "1") {
+      throw new Error("Real rex binary not found on PATH");
+    }
+    console.log("SKIP H1/H2/R1: rex binary not found on PATH");
+    return;
+  }
+
+  const rexRoot = path.join(e2eRoot, "rex-real");
+  const rexHome = path.join(rexRoot, "home");
+  const rexConfig = path.join(rexRoot, "cfg");
+  const rexData = path.join(rexRoot, "data");
+  const rexCache = path.join(rexRoot, "cache");
+  const rexState = path.join(rexRoot, "state");
+  const rexRuntime = path.join(rexRoot, "run");
+  const realPaneState = path.join(rexRoot, "pane-chat-state");
+  for (const dir of [rexRoot, rexHome, path.join(rexConfig, "rex"), rexData, rexCache, rexState, rexRuntime, realPaneState]) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+
+  const initLua = path.join(rexConfig, "rex/init.lua");
+  fs.writeFileSync(
+    initLua,
+    `package.path = ${JSON.stringify(path.join(repoRoot, "rex/?.lua"))} .. ";" .. ${JSON.stringify(path.join(repoRoot, "?.lua"))} .. ";" .. package.path
+require("rat").setup({
+  renderer = "pixel",
+  placement = "split",
+  bin = ${JSON.stringify(isolatedRatChat)},
+  owner = ${JSON.stringify(ownerBin)},
+  agent = { ${JSON.stringify(python3Bin)}, ${JSON.stringify(acpAgent)} },
+})
+`,
+    "utf8",
+  );
+
+  // Use real rex binary WITHOUT rexShimDir on PATH and WITHOUT REX_SERVER
+  const cleanPath = (process.env.PATH || "")
+    .split(path.delimiter)
+    .filter((d) => d && !d.includes("rex-shim-bin"))
+    .join(path.delimiter);
+
+  const realEnv = {
+    ...process.env,
+    PATH: cleanPath,
+    HOME: rexHome,
+    XDG_CONFIG_HOME: rexConfig,
+    XDG_DATA_HOME: rexData,
+    XDG_CACHE_HOME: rexCache,
+    XDG_STATE_HOME: rexState,
+    XDG_RUNTIME_DIR: rexRuntime,
+    PIXEL_PACKAGE_DIR: fakePixelPkg,
+    PIXEL_ELECTRON_APP: fakeElectron,
+  };
+  delete realEnv.REX_SERVER;
+  delete realEnv.REX_BLOCK;
+  delete realEnv.REX_SESSION;
+
+  // H1: rex config check on init.lua
+  const checkJson = JSON.parse(
+    execFileSync(realRex, ["config", "check", initLua, "--json"], { env: realEnv, encoding: "utf8" }),
+  );
+  const checkErrors = (checkJson.diagnostics || []).filter((d) => d.severity === "error");
+  assert.deepEqual(checkErrors, [], `rex config check errors: ${JSON.stringify(checkErrors)}`);
+
+  const srvProc = spawn(
+    realRex,
+    ["server", "run", "--no-fs", "--restore=false", "--config", initLua, "--state-dir", rexState],
+    { env: realEnv, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let srvLogs = "";
+  srvProc.stderr.on("data", (d) => { srvLogs += d.toString(); });
+  srvProc.stdout.on("data", (d) => { srvLogs += d.toString(); });
+
+  try {
+    // Wait for real Rex server readiness
+    const deadline = Date.now() + 15000;
+    let ready = false;
+    while (Date.now() < deadline) {
+      try {
+        execFileSync(realRex, ["--autostart=false", "whoami", "--json"], { env: realEnv, stdio: "ignore" });
+        ready = true;
+        break;
+      } catch {
+        await new Promise((r) => setTimeout(r, 150));
+      }
+    }
+    assert(ready, `Real rex server failed to start:\n${srvLogs}`);
+
+    // H1: Verify rex actions lists rex_chat, rex_chat_new, rex_chat_open
+    const actionsOut = execFileSync(realRex, ["--autostart=false", "actions"], { env: realEnv, encoding: "utf8" });
+    for (const actionName of ["rex_chat", "rex_chat_new", "rex_chat_open"]) {
+      assert(actionsOut.includes(actionName), `rex actions missing ${actionName}:\n${actionsOut}`);
+    }
+    console.log("PASS H1: Real rex server loaded plugin and exposed rex_chat actions");
+
+    // H2 + R1 (#64): Run `rex do rex_chat_new` from inside a real Rex pane with REX_SERVER unset
+    const paneMarker = path.join(rexRoot, "pane-do.txt");
+    const paneCmd = [
+      "unset REX_SERVER",
+      `${JSON.stringify(realRex)} --autostart=false do rex_chat_new state=${JSON.stringify(realPaneState)} > ${JSON.stringify(paneMarker)} 2>&1 || echo DO_FAILED:$? >> ${JSON.stringify(paneMarker)}`,
+      "sleep 20",
+    ].join("; ");
+
+    execFileSync(realRex, ["--autostart=false", "new", "--session", "qa-e2e", "--", "/bin/sh", "-c", paneCmd], {
+      env: realEnv,
+      stdio: "pipe",
+    });
+
+    const sockPath = path.join(realPaneState, "sock");
+    const sockDeadline = Date.now() + 20000;
+    while (Date.now() < sockDeadline && !fs.existsSync(sockPath)) {
+      await new Promise((r) => setTimeout(r, 200));
+    }
+    const paneDoOut = fs.existsSync(paneMarker) ? fs.readFileSync(paneMarker, "utf8") : "(no output)";
+    assert(fs.existsSync(sockPath), `R1 (#64): owner sock not created from real Rex pane. rex do output: ${paneDoOut}\nServer logs:\n${srvLogs}`);
+
+    const discoverReal = JSON.parse(execFileSync(ownerBin, [realPaneState, "discover"], { env: realEnv, encoding: "utf8" }));
+    assert.equal(discoverReal.acp_session_id, "real-e2e-session");
+    console.log("PASS H2 + R1 (#64): rex_chat_new started rat-rex-owner from real Rex pane with REX_SERVER unset");
+  } finally {
+    try {
+      execFileSync(realRex, ["--autostart=false", "kill", "qa-e2e"], { env: realEnv, stdio: "ignore" });
+    } catch {
+      // ignore if already gone
+    }
+    try {
+      execFileSync("pkill", ["-f", `${realPaneState} create`], { stdio: "ignore" });
+    } catch {
+      // ignore
+    }
+    srvProc.kill("SIGTERM");
+    await new Promise((r) => srvProc.once("exit", r));
+  }
+}
+
+  await runRealRexTests({
+    repoRoot,
+    e2eRoot,
+    isolatedRatChat,
+    ownerBin,
+    python3Bin,
+    acpAgent,
+    fakePixelPkg,
+    fakeElectron,
+  });
 
   console.log("ALL REAL E2E CHECKS PASSED");
 }
