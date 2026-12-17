@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Deterministic local stdio ACP v1 agent for real non-mocked E2E tests."""
+import argparse
 import json
+import os
 import queue
 import sys
 import threading
@@ -10,8 +12,18 @@ incoming_q: queue.Queue[dict] = queue.Queue()
 cancel_event = threading.Event()
 permission_queues: dict[str, queue.Queue[dict]] = {}
 perm_lock = threading.Lock()
+audit_lock = threading.Lock()
 session_id = "real-e2e-session"
 active = False
+audit_path = os.environ.get("RAT_ACP_AUDIT_LOG") or None
+
+
+def record_audit(event: str) -> None:
+    if not audit_path:
+        return
+    with audit_lock:
+        with open(audit_path, "a", encoding="utf-8") as f:
+            f.write(event + "\n")
 
 
 def send(msg: dict) -> None:
@@ -43,6 +55,7 @@ def reader_loop() -> None:
                 q.put(msg)
                 continue
         if msg.get("method") == "session/cancel":
+            record_audit("session/cancel")
             cancel_event.set()
             continue
         incoming_q.put(msg)
@@ -95,6 +108,7 @@ def handle_prompt(req_id, params: dict) -> None:
         update("tool_call", toolCallId="tool-approve", title="Approve E2E Tool", status="pending")
         outcome = request_permission("perm-approve", "Approve E2E Tool")
         if outcome.get("outcome") == "selected" and outcome.get("optionId") == "allow-once":
+            record_audit("permission:allow")
             update("tool_call_update", toolCallId="tool-approve", status="completed")
             update("agent_message_chunk", content={"type": "text", "text": "APPROVED_TOOL_OK"})
             send({"id": req_id, "result": {"stopReason": "end_turn"}})
@@ -110,6 +124,7 @@ def handle_prompt(req_id, params: dict) -> None:
         update("tool_call", toolCallId="tool-deny", title="Deny E2E Tool", status="pending")
         outcome = request_permission("perm-deny", "Deny E2E Tool")
         if outcome.get("outcome") == "selected" and outcome.get("optionId") == "reject-once":
+            record_audit("permission:deny")
             update("tool_call_update", toolCallId="tool-deny", status="failed")
             update("agent_message_chunk", content={"type": "text", "text": "DENIED_TOOL_OK"})
             send({"id": req_id, "result": {"stopReason": "end_turn"}})
@@ -138,7 +153,13 @@ def handle_prompt(req_id, params: dict) -> None:
 
 
 def main() -> None:
-    global active
+    global active, audit_path
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--audit", default=None)
+    args, _ = parser.parse_known_args()
+    if args.audit:
+        audit_path = args.audit
+
     t = threading.Thread(target=reader_loop, daemon=True)
     t.start()
 
@@ -151,6 +172,7 @@ def main() -> None:
         params = msg.get("params") or {}
 
         if method == "initialize":
+            record_audit("initialize")
             send({
                 "id": req_id,
                 "result": {
@@ -163,9 +185,11 @@ def main() -> None:
             })
         elif method == "session/new":
             active = True
+            record_audit("session/new")
             send({"id": req_id, "result": {"sessionId": session_id}})
         elif method == "session/resume":
             active = True
+            record_audit("session/resume")
             send({"id": req_id, "result": {"sessionId": session_id}})
         elif method == "session/prompt":
             handle_prompt(req_id, params)
