@@ -124,20 +124,23 @@ assert(actions.rat_chat == nil, "rat_chat should not be registered")
 assert(actions.rat_pane_new == nil, "rat_pane_new should not be registered")
 assert(actions.rat_pane_open == nil, "rat_pane_open should not be registered")
 
--- Case E: rex/rex-chat.lua loads cleanly and registers only rex_chat, rex_chat_new, rex_chat_open
+-- Case E: rex/rex-chat.lua loads cleanly and registers only rex_chat, rex_chat_atuin, rex_chat_new, rex_chat_open
 actions = {}
 reg_counts = {}
 local rex_chat_mod = dofile(repo_root .. "/rex/rex-chat.lua")
 assert(type(rex_chat_mod) == "table" and type(rex_chat_mod.setup) == "function")
 rex_chat_mod.setup({ transparent = true })
-assert(actions.rex_chat and actions.rex_chat_new and actions.rex_chat_open)
+assert(actions.rex_chat and actions.rex_chat_atuin and actions.rex_chat_new and actions.rex_chat_open)
 local total_registered = 0
 for name, count in pairs(reg_counts) do
-  assert(name == "rex_chat" or name == "rex_chat_new" or name == "rex_chat_open", "unexpected action: " .. tostring(name))
+  assert(
+    name == "rex_chat" or name == "rex_chat_atuin" or name == "rex_chat_new" or name == "rex_chat_open",
+    "unexpected action: " .. tostring(name)
+  )
   assert(count == 1, "expected " .. name .. " registered once, got " .. tostring(count))
   total_registered = total_registered + 1
 end
-assert(total_registered == 3, "expected exactly 3 actions, got " .. tostring(total_registered))
+assert(total_registered == 4, "expected exactly 4 actions, got " .. tostring(total_registered))
 LUA
 echo "PASS: pixel mode, ssh/transparent, init.lua, rex-chat.lua"
 
@@ -375,7 +378,7 @@ end
 assert(has_attach, "missing attach item in picker")
 assert(has_pane, "missing running agent pane item in picker")
 assert(has_agy_pane, "missing login-descendant agy pane item in picker")
-assert(has_atuin_thread, "missing Atuin thread item in picker")
+assert(not has_atuin_thread, "Atuin threads should be opt-in in rex_chat by default")
 assert(has_new_agy, "missing + New Antigravity (agy) ACP Chat item in picker")
 assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
 assert(has_new_pi, "missing + New Pi ACP Chat item in picker")
@@ -383,14 +386,28 @@ assert(has_new_copilot, "missing + New Copilot ACP Chat item in picker")
 assert(not has_new_gem, "unexpected + New Gemini ACP Chat item in picker")
 assert(not has_uninstalled, "uninstalled built-in presets should not appear in picker")
 
--- Pick an Atuin thread -> launches with --session-id
+-- Pick an Atuin thread via rex_chat_atuin -> launches with --session-id
 next_pick = { id = "atuin:01a284d6ecb6755db9c88174d6333ead" }
-actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+actions.rex_chat_atuin.run({ session_id = "s1", block_id = "block:shell" }, {})
 local c_atuin = calls[#calls].params.layout.block.options.command
 assert(c_atuin[6] == "--session-id" and c_atuin[7] == "ses_d7b29134effeC3iSNv0zxOEkbk",
-  "expected --session-id forwarded when picking Atuin thread")
-assert(c_atuin[8] == "--" and c_atuin[9] == scratch .. "/chat_home/.local/bin/opencode" and c_atuin[10] == "acp",
+  "expected --session-id forwarded when picking Atuin thread via rex_chat_atuin")
+assert(c_atuin[8] == "--" and type(c_atuin[9]) == "string" and c_atuin[9]:match("/opencode$") and c_atuin[10] == "acp",
   "expected opencode acp command after --session-id")
+
+-- Opt-in atuin_threads = true surfaces Atuin threads in rex_chat
+pick_requests = {}
+next_pick = nil
+rat_pane({ atuin_threads = true })
+actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+local has_optin_atuin = false
+for _, item in ipairs(pick_requests[1].items) do
+  if item.id == "atuin:01a284d6ecb6755db9c88174d6333ead" then
+    has_optin_atuin = true
+  end
+end
+assert(has_optin_atuin, "expected Atuin thread in rex_chat when atuin_threads = true")
+rat_pane({})
 
 -- Pick + New Antigravity (agy) ACP Chat -> launches mise shim agy acp
 next_pick = { id = "new:agy" }
