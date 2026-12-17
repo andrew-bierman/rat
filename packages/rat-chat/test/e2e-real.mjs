@@ -620,7 +620,7 @@ require("rat").setup({
       "sleep 20",
     ].join("; ");
 
-    execFileSync(realRex, ["--autostart=false", "new", "--session", "qa-e2e", "--", "/bin/sh", "-c", paneCmd], {
+    execFileSync(realRex, ["--autostart=false", "new", "qa-e2e", "--", "/bin/sh", "-c", paneCmd], {
       env: realEnv,
       stdio: "pipe",
     });
