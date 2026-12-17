@@ -33,6 +33,7 @@ import {
   MonitorIcon,
   MoonIcon,
   SunIcon,
+  TerminalIcon,
 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -229,6 +230,17 @@ export function ChatApp() {
     );
   }, [runMutation, client]);
 
+  const handleFocusTerminal = useCallback(async () => {
+    setLocalNotice("");
+    try {
+      await client.focusTerminal();
+    } catch (error) {
+      setLocalNotice(
+        error instanceof Error ? error.message : "Failed to focus original terminal.",
+      );
+    }
+  }, [client]);
+
   const liveTurn = useMemo(
     () => (state?.turn?.active ? extractLiveTurnView(state.turn) : null),
     [state?.turn],
@@ -274,6 +286,17 @@ export function ChatApp() {
             >
               {isLive ? <Shimmer duration={1.4}>{statusText}</Shimmer> : statusText}
             </Badge>
+            <Button
+              aria-label="Focus original terminal"
+              className="size-7 rounded-md"
+              onClick={() => void handleFocusTerminal()}
+              size="icon"
+              title="Focus original terminal"
+              type="button"
+              variant="ghost"
+            >
+              <TerminalIcon className="size-3.5" />
+            </Button>
             <Button
               aria-label={`Theme: ${mode}`}
               className="size-7 rounded-md"

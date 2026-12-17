@@ -271,4 +271,32 @@ describe("BridgeServer HTTP + SSE + Auth", () => {
     sseController.abort();
     await readEvents.catch(() => {});
   });
+
+  test("POST /api/focus invokes focusTerminal with discovered rex location", async () => {
+    mockOwner = await startMockOwner();
+    const owner = new OwnerClient(mockOwner.stateDir);
+    let focusedLocation: { session_id?: string; block_id?: string } | null = null;
+
+    bridge = await startBridgeServer({
+      owner,
+      focusTerminal: async (loc) => {
+        focusedLocation = loc;
+      },
+    });
+
+    const unauthRes = await fetch(`${bridge.origin}/api/focus`, { method: "POST" });
+    expect(unauthRes.status).toBe(401);
+
+    const focusRes = await fetch(`${bridge.origin}/api/focus`, {
+      method: "POST",
+      headers: {
+        "X-Rat-Token": bridge.token,
+        "X-Rat-Panel": "1",
+      },
+    });
+    expect(focusRes.status).toBe(200);
+    expect(await focusRes.json()).toEqual({ ok: true });
+    expect(focusedLocation?.session_id).toBe("sess-1");
+    expect(focusedLocation?.block_id).toBe("blk-1");
+  });
 });

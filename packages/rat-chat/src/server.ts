@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { createAssetResolver } from "./assets";
 import {
@@ -57,6 +58,7 @@ export interface BridgeServerOptions {
   activePollMs?: number;
   idlePollMs?: number;
   keepaliveMs?: number;
+  focusTerminal?: (location: NonNullable<DiscoverResult["rex"]>) => Promise<void>;
 }
 
 export interface BridgeServer {
@@ -105,6 +107,29 @@ function buildOffers(turn: TurnSnapshot | null): OfferItem[] {
     }
   }
   return offers;
+}
+
+function defaultFocusTerminal(location: NonNullable<DiscoverResult["rex"]>): Promise<void> {
+  const sessionId = location.session_id;
+  const blockId = location.block_id;
+  if (!sessionId || !blockId) {
+    return Promise.reject(new Error("Rex terminal location unavailable."));
+  }
+  const args = ["--autostart=false", "--timeout", "3s"];
+  if (location.endpoint) {
+    args.push("-S", location.endpoint);
+  }
+  args.push("focus", "-s", sessionId, blockId);
+  return new Promise((resolve, reject) => {
+    execFile("rex", args, { timeout: 5000 }, (err, _stdout, stderr) => {
+      if (err) {
+        const detail = stderr?.trim() || err.message;
+        reject(new Error(`rex focus failed: ${detail}`));
+        return;
+      }
+      resolve();
+    });
+  });
 }
 
 function securityHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -610,6 +635,26 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
         revision += 1;
         notifyListeners();
         return jsonResponse(202, snapshot());
+      }
+
+      if (pathname === "/api/focus" && req.method === "POST") {
+        const auth = isApiAuthorized(req, url, false);
+        if (!auth.ok) return jsonResponse(auth.status, { error: auth.error });
+
+        const location = discovery.rex;
+        if (!location?.session_id || !location?.block_id) {
+          return jsonResponse(400, { error: "Rex terminal location unavailable." });
+        }
+
+        const focusFn = options.focusTerminal ?? defaultFocusTerminal;
+        try {
+          await focusFn(location);
+          return jsonResponse(200, { ok: true });
+        } catch (err) {
+          return jsonResponse(502, {
+            error: err instanceof Error ? err.message : "Failed to focus terminal.",
+          });
+        }
       }
 
       if (pathname.startsWith("/api/")) {

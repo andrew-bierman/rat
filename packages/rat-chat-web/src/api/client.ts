@@ -105,6 +105,7 @@ export interface RatChatClient {
   send(payload: SendRequest): Promise<ChatState>;
   respondPermission(payload: PermissionRequest): Promise<ChatState>;
   stop(payload: StopRequest): Promise<ChatState>;
+  focusTerminal(): Promise<void>;
   readonly isMock: boolean;
 }
 
@@ -202,6 +203,12 @@ export function createRatChatClient(options?: {
       return request<ChatState>("/api/stop", {
         method: "POST",
         body: JSON.stringify(payload),
+      });
+    },
+    async focusTerminal() {
+      await request<{ ok: boolean }>("/api/focus", {
+        method: "POST",
+        body: JSON.stringify({}),
       });
     },
   };
@@ -406,5 +413,6 @@ function createMockClient(): RatChatClient {
       emit();
       return structuredClone(state);
     },
+    async focusTerminal() {},
   };
 }
