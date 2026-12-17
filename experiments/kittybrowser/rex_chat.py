@@ -350,8 +350,8 @@ def main():
             item.add_argument("owner", type=absolute)
             item.add_argument("agent", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if sys.platform != "darwin" or not sys.stdin.isatty() or not sys.stdout.isatty():
-        parser.error("Run in a local macOS Rex terminal pane.")
+    if sys.platform not in ("darwin", "linux") or not sys.stdin.isatty() or not sys.stdout.isatty():
+        parser.error("Run in a local Rex terminal pane.")
     try:
         if args.action != "open" and (not args.agent or not Path(args.agent[0]).is_absolute()):
             raise ValueError("Supply an absolute ACP executable followed by its arguments.")

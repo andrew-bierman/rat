@@ -278,8 +278,8 @@ def main():
             command.add_argument("owner", type=absolute)
             command.add_argument("agent", nargs=argparse.REMAINDER)
     args = parser.parse_args()
-    if sys.platform != "darwin" or not sys.stdin.isatty() or not sys.stdout.isatty():
-        parser.error("Run from a local macOS Rex terminal pane.")
+    if sys.platform not in ("darwin", "linux") or not sys.stdin.isatty() or not sys.stdout.isatty():
+        parser.error("Run from a local Rex terminal pane.")
     try:
         location = current_block()
         if output([args.kb, "--version"], env={"PATH": "/usr/bin:/bin"}).strip() != "kb 0.3.0":
