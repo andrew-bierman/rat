@@ -165,6 +165,14 @@ export function findPixelPackageDir(
 function runSetup(): number {
   const dir = getPixelBootstrapDir();
   fs.mkdirSync(dir, { recursive: true });
+  const setupTmpDir = path.join(dir, ".tmp");
+  fs.mkdirSync(setupTmpDir, { recursive: true });
+  const setupEnv = {
+    ...process.env,
+    TMPDIR: setupTmpDir,
+    TEMP: setupTmpDir,
+    TMP: setupTmpDir,
+  };
   const manifestPath = path.join(dir, "package.json");
   if (!fs.existsSync(manifestPath)) {
     fs.writeFileSync(
@@ -181,24 +189,33 @@ function runSetup(): number {
       "utf8",
     );
   }
-  process.stdout.write(`Installing @zenbu-labs/pixel runtime into ${dir}...\n`);
-  const res = spawnSync("bun", ["add", "@zenbu-labs/pixel"], {
-    cwd: dir,
-    stdio: "inherit",
-  });
-  if (res.status !== 0) {
-    return res.status ?? 1;
-  }
-  const postinstall = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "scripts", "postinstall.mjs");
-  const marker = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "electron", "dist", ".zenbu-electron-sha256");
-  if (fs.existsSync(postinstall) && !fs.existsSync(marker)) {
-    const postRes = spawnSync("node", [postinstall], { cwd: dir, stdio: "inherit" });
-    if (postRes.status !== 0) {
-      return postRes.status ?? 1;
+  try {
+    process.stdout.write(`Installing @zenbu-labs/pixel runtime into ${dir}...\n`);
+    const res = spawnSync("bun", ["add", "@zenbu-labs/pixel"], {
+      cwd: dir,
+      stdio: "inherit",
+      env: setupEnv,
+    });
+    if (res.status !== 0) {
+      return res.status ?? 1;
     }
+    const postinstall = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "scripts", "postinstall.mjs");
+    const marker = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "electron", "dist", ".zenbu-electron-sha256");
+    if (fs.existsSync(postinstall) && !fs.existsSync(marker)) {
+      const postRes = spawnSync("node", [postinstall], {
+        cwd: dir,
+        stdio: "inherit",
+        env: setupEnv,
+      });
+      if (postRes.status !== 0) {
+        return postRes.status ?? 1;
+      }
+    }
+    process.stdout.write("PixelGUI runtime is ready.\n");
+    return 0;
+  } finally {
+    fs.rmSync(setupTmpDir, { recursive: true, force: true });
   }
-  process.stdout.write("PixelGUI runtime is ready.\n");
-  return 0;
 }
 
 function resolveAppExecutable(appPath: string): string {

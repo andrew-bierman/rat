@@ -32,10 +32,13 @@ command -v cargo >/dev/null 2>&1 || { echo "cargo is required on PATH" >&2; exit
 command -v bun >/dev/null 2>&1 || { echo "bun is required on PATH" >&2; exit 1; }
 
 cd "$ROOT"
+LOCAL_TMP="$ROOT/packages/rat-chat/.tmp"
+mkdir -p "$LOCAL_TMP"
+trap 'rm -rf "$LOCAL_TMP"' EXIT
 cargo build --release --jobs "${CARGO_BUILD_JOBS:-3}" --manifest-path rust/rat-core/Cargo.toml --locked --features acp-wire --bin rat-rex-owner
-bun install --frozen-lockfile --cwd packages/rat-chat-web
+TMPDIR="$LOCAL_TMP" bun install --frozen-lockfile --cwd packages/rat-chat-web
 bun run --cwd packages/rat-chat-web build
-bun install --frozen-lockfile --cwd packages/rat-chat
+TMPDIR="$LOCAL_TMP" bun install --frozen-lockfile --cwd packages/rat-chat
 bun run --cwd packages/rat-chat build
 
 mkdir -p "$PREFIX"
