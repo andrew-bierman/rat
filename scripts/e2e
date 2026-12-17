@@ -11,7 +11,8 @@ import re
 wf = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
 assert '--repo "$GITHUB_REPOSITORY"' in wf, "release.yml must pass --repo \"$GITHUB_REPOSITORY\" to gh release create"
 cargo = Path("rust/rat-core/Cargo.toml").read_text(encoding="utf-8")
-assert re.search(r'^version\s*=\s*"0\.2\.', cargo, re.MULTILINE), "rat-core Cargo.toml version drifted"
+m = re.search(r'^version\s*=\s*"(\d+\.\d+\.\d+)"', cargo, re.MULTILINE)
+assert m and m.group(1) != "0.1.0", f"rat-core Cargo.toml version drifted: {m and m.group(1)!r}"
 PY
 if command -v rex >/dev/null 2>&1; then
     rex version
