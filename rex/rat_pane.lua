@@ -127,6 +127,8 @@ return function(options)
     "transparent must be a boolean")
   assert(options.ssh == nil or type(options.ssh) == "boolean",
     "ssh must be a boolean")
+  assert(options.legacy_rat_actions == nil or type(options.legacy_rat_actions) == "boolean",
+    "legacy_rat_actions must be a boolean")
   if options.bin ~= nil then
     assert(type(options.bin) == "string" and options.bin ~= "",
       "Set options.bin to a non-empty rex-chat/rat-chat path or binary name")
@@ -545,27 +547,45 @@ return function(options)
     run = run_rat_chat,
   }
   rex.action {
-    name = "rat_pane_new",
-    title = "Rat: New ACP Pane",
+    name = "rex_chat_new",
+    title = "Chat: New ACP Pane",
     category = "Chat",
-    keywords = "rex chat ai agent acp rat",
+    keywords = "rex chat ai agent acp",
     args = { state = "string", theme = "string?" },
     run = function(ctx, args) return launch(ctx, args, "new", false) end,
   }
   rex.action {
-    name = "rat_pane_open",
-    title = "Rat: Reopen ACP Pane",
+    name = "rex_chat_open",
+    title = "Chat: Reopen ACP Pane",
     category = "Chat",
-    keywords = "rex chat ai agent acp rat",
+    keywords = "rex chat ai agent acp",
     args = { state = "string", theme = "string?" },
     run = function(ctx, args) return launch(ctx, args, "open", false) end,
   }
-  rex.action {
-    name = "rat_chat",
-    title = "Rat: Open Chat (Focused Pane or Pick)",
-    category = "Chat",
-    keywords = "rex chat ai agent acp rat",
-    args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
-    run = run_rat_chat,
-  }
+  if options.legacy_rat_actions == true then
+    rex.action {
+      name = "rat_pane_new",
+      title = "Rat: New ACP Pane",
+      category = "Chat",
+      keywords = "rex chat ai agent acp rat",
+      args = { state = "string", theme = "string?" },
+      run = function(ctx, args) return launch(ctx, args, "new", false) end,
+    }
+    rex.action {
+      name = "rat_pane_open",
+      title = "Rat: Reopen ACP Pane",
+      category = "Chat",
+      keywords = "rex chat ai agent acp rat",
+      args = { state = "string", theme = "string?" },
+      run = function(ctx, args) return launch(ctx, args, "open", false) end,
+    }
+    rex.action {
+      name = "rat_chat",
+      title = "Rat: Open Chat (Focused Pane or Pick)",
+      category = "Chat",
+      keywords = "rex chat ai agent acp rat",
+      args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
+      run = run_rat_chat,
+    }
+  end
 end
