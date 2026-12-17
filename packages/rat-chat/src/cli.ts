@@ -489,8 +489,12 @@ async function main(): Promise<number> {
   });
 
   if (parsed.command === "serve") {
+    const serveUrl =
+      parsed.theme && parsed.theme !== "auto"
+        ? `${bridge.url}&themePreset=${encodeURIComponent(parsed.theme)}`
+        : bridge.url;
     process.stdout.write(
-      JSON.stringify({ url: bridge.url, token: bridge.token, port: bridge.port }) + "\n",
+      JSON.stringify({ url: serveUrl, token: bridge.token, port: bridge.port }) + "\n",
     );
     await new Promise(() => {
       // Keep running until SIGINT / SIGTERM

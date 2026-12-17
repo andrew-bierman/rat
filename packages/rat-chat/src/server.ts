@@ -10,7 +10,7 @@ import {
 } from "./owner";
 
 const CSP_HEADER =
-  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'";
+  "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'";
 
 const PERMISSION_LABELS: Record<string, string> = {
   allow_once: "Allow once",

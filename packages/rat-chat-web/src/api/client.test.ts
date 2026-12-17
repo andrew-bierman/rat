@@ -39,6 +39,15 @@ describe("auth token resolution and headers", () => {
         cookie: "other=1; rat_token=cookie-xyz",
       }),
     ).toBe("cookie-xyz");
+
+    expect(
+      resolveAuthToken({
+        search: "",
+        metaToken: null,
+        cookie: "",
+        sessionToken: "session-reloaded",
+      }),
+    ).toBe("session-reloaded");
   });
 
   it("builds X-Rat-Panel and X-Rat-Token headers and SSE URL", () => {

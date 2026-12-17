@@ -17,10 +17,13 @@ export class RatApiError extends Error {
   }
 }
 
+const SESSION_TOKEN_KEY = "rat_panel_token";
+
 export interface AuthTokenOptions {
   search?: string;
   cookie?: string;
   metaToken?: string | null;
+  sessionToken?: string | null;
   replaceState?: (url: string) => void;
 }
 
@@ -33,6 +36,13 @@ export function resolveAuthToken(options?: AuthTokenOptions): string | null {
     const params = new URLSearchParams(search);
     const urlToken = params.get("token");
     if (urlToken) {
+      if (hasWindow) {
+        try {
+          window.sessionStorage?.setItem(SESSION_TOKEN_KEY, urlToken);
+        } catch {
+          // Ignore storage failures in restricted contexts
+        }
+      }
       if (options?.replaceState) {
         options.replaceState("/");
       } else if (hasWindow && window.history?.replaceState) {
@@ -60,6 +70,18 @@ export function resolveAuthToken(options?: AuthTokenOptions): string | null {
         const value = rest.join("=");
         if (value) return decodeURIComponent(value);
       }
+    }
+  }
+
+  if (options?.sessionToken !== undefined) {
+    return options.sessionToken || null;
+  }
+  if (hasWindow) {
+    try {
+      const stored = window.sessionStorage?.getItem(SESSION_TOKEN_KEY);
+      if (stored) return stored;
+    } catch {
+      // Ignore storage failures in restricted contexts
     }
   }
 
