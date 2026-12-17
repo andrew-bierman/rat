@@ -343,10 +343,11 @@ async function spawnDetachedOwner(
       if (spawnError) {
         throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
       }
-      if (exitInfo) {
+      const currentExit = exitInfo as { code: number | null; signal: NodeJS.Signals | null } | null;
+      if (currentExit) {
         const detail = readStderrDetail();
         const status =
-          exitInfo.signal !== null ? `signal ${exitInfo.signal}` : `exit code ${exitInfo.code ?? 1}`;
+          currentExit.signal !== null ? `signal ${currentExit.signal}` : `exit code ${currentExit.code ?? 1}`;
         throw new Error(
           `${ownerBin} exited (${status}) before creating ${owner.socketPath}${detail ? `: ${detail}` : ""}`,
         );

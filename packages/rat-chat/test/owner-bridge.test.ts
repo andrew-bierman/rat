@@ -296,8 +296,9 @@ describe("BridgeServer HTTP + SSE + Auth", () => {
     });
     expect(focusRes.status).toBe(200);
     expect(await focusRes.json()).toEqual({ ok: true });
-    expect(focusedLocation?.session_id).toBe("sess-1");
-    expect(focusedLocation?.block_id).toBe("blk-1");
+    const focused = focusedLocation as { session_id?: string; block_id?: string } | null;
+    expect(focused?.session_id).toBe("sess-1");
+    expect(focused?.block_id).toBe("blk-1");
   });
 
   test("accepts rat_panel HttpOnly cookie on /api/state (with X-Rat-Panel) and /api/events after reload", async () => {

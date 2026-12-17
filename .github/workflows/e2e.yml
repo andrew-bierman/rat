@@ -66,7 +66,7 @@ jobs:
       - name: Install Playwright Chromium
         run: |
           mkdir -p "$RUNNER_TEMP/pw"
-          npm --prefix "$RUNNER_TEMP/pw" install --no-save playwright@1.51.1
+          npm --prefix "$RUNNER_TEMP/pw" install --no-save playwright@latest
           if [ "${{ runner.os }}" = "Linux" ]; then
             "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
           else
