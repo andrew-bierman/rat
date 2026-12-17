@@ -154,7 +154,7 @@ LUA
 echo "PASS: Amber .amber/bin discovery"
 
 # 4. Test focus-aware rex_chat action, binary fallbacks, panel placement, and picker
-mkdir -p "$scratch/chat_home/.local/bin" "$scratch/xdg_data/rat-chat/sessions/existing_session"
+mkdir -p "$scratch/chat_home/.local/bin" "$scratch/chat_home/.local/share/mise/shims" "$scratch/xdg_data/rat-chat/sessions/existing_session"
 cat > "$scratch/chat_home/.local/bin/opencode" <<'EOF'
 #!/bin/sh
 exit 0
@@ -165,6 +165,7 @@ cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/gemini"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/pi-acp"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/copilot"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/my-acp-bin"
+cp "$scratch/path_bin/rat-chat" "$scratch/chat_home/.local/share/mise/shims/agy"
 : > "$scratch/xdg_data/rat-chat/sessions/existing_session/sock"
 
 env -i \
@@ -260,7 +261,7 @@ assert(cancel_res == nil, "cancel should return nil cleanly")
 assert(#pick_requests == 1)
 assert(pick_requests[1].title == "Rex Chat", "expected picker title Rex Chat")
 local items = pick_requests[1].items
-local has_attach, has_pane, has_new_oc, has_new_pi, has_new_copilot, has_new_gem, has_uninstalled = false, false, false, false, false, false, false
+local has_attach, has_pane, has_new_agy, has_new_oc, has_new_pi, has_new_copilot, has_new_gem, has_uninstalled = false, false, false, false, false, false, false, false
 for _, item in ipairs(items) do
   assert(type(item.title) == "string" and item.title ~= "", "picker item missing title")
   assert(item.label == nil, "picker item should not use legacy label field")
@@ -275,6 +276,10 @@ for _, item in ipairs(items) do
     assert(item.title == "Pane: gemini (block:gem)")
     assert(item.subtitle == "/Users/test/repo-c")
     has_pane = true
+  end
+  if item.id == "new:agy" then
+    assert(item.title == "+ New Antigravity (agy) ACP Chat")
+    has_new_agy = true
   end
   if item.id == "new:opencode" then
     assert(item.title == "+ New OpenCode ACP Chat")
@@ -297,11 +302,19 @@ for _, item in ipairs(items) do
 end
 assert(has_attach, "missing attach item in picker")
 assert(has_pane, "missing running agent pane item in picker")
+assert(has_new_agy, "missing + New Antigravity (agy) ACP Chat item in picker")
 assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
 assert(has_new_pi, "missing + New Pi ACP Chat item in picker")
 assert(has_new_copilot, "missing + New Copilot ACP Chat item in picker")
 assert(not has_new_gem, "unexpected + New Gemini ACP Chat item in picker")
 assert(not has_uninstalled, "uninstalled built-in presets should not appear in picker")
+
+-- Pick + New Antigravity (agy) ACP Chat -> launches mise shim agy acp
+next_pick = { id = "new:agy" }
+actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+local c_agy = calls[#calls].params.layout.block.options.command
+assert(c_agy[6] == "--" and c_agy[7] == scratch .. "/chat_home/.local/share/mise/shims/agy" and c_agy[8] == "acp",
+  "expected mise shim agy acp command")
 
 -- Pick + New Copilot ACP Chat -> launches copilot --acp
 next_pick = { id = "new:copilot" }

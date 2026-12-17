@@ -59,6 +59,7 @@ local function find_binary(name_or_path)
     fallbacks[#fallbacks + 1] = home_clean .. "/.local/bin/" .. expanded
     fallbacks[#fallbacks + 1] = home_clean .. "/.bun/bin/" .. expanded
     fallbacks[#fallbacks + 1] = home_clean .. "/.opencode/bin/" .. expanded
+    fallbacks[#fallbacks + 1] = home_clean .. "/.local/share/mise/shims/" .. expanded
   end
   fallbacks[#fallbacks + 1] = "/opt/homebrew/bin/" .. expanded
   fallbacks[#fallbacks + 1] = "/usr/local/bin/" .. expanded
@@ -93,6 +94,7 @@ local function session_state_dir(block_id)
 end
 
 local BUILTIN_AGENTS = {
+  { key = "agy", title = "+ New Antigravity (agy) ACP Chat", bin = "agy", args = { "acp" }, processes = { "agy" } },
   { key = "claude", title = "+ New Claude ACP Chat", bin = "claude-agent-acp", args = {}, processes = { "claude" } },
   { key = "codex", title = "+ New Codex ACP Chat", bin = "codex-acp", args = {}, processes = { "codex" } },
   { key = "pi", title = "+ New Pi ACP Chat", bin = "pi-acp", args = {}, processes = { "pi" } },
@@ -608,7 +610,7 @@ return function(options)
     title = "Chat: Open (Focused Pane or Pick)",
     category = "Chat",
     description = "Open Rex Chat for the focused TUI agent pane, or pick an existing session / agent.",
-    keywords = "rex chat ai agent acp claude codex pi opencode copilot kiro vibe cursor qwen",
+    keywords = "rex chat ai agent acp agy claude codex pi opencode copilot kiro vibe cursor qwen",
     args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
     run = run_rex_chat,
   }
