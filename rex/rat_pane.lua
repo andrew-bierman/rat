@@ -452,18 +452,19 @@ return function(options)
       end
     end
     local command = { bin, action, args.state }
-    if action == "new" then
+    if action == "new" or action == "open" then
       local owner_bin = nil
       if type(options.owner) == "string" and options.owner ~= "" then
         owner_bin = find_binary(expand_home(options.owner))
       else
         owner_bin = find_binary("rat-rex-owner")
       end
-      if not owner_bin then
+      if owner_bin then
+        command[#command + 1] = "--owner"
+        command[#command + 1] = owner_bin
+      elseif action == "new" or not file_exists(args.state .. "/sock") then
         error("rat-rex-owner binary not found; run scripts/install-local.sh, install rat-rex-owner on PATH or .amber/bin, or set options.owner", 0)
       end
-      command[#command + 1] = "--owner"
-      command[#command + 1] = owner_bin
     end
     if options.transparent == true then
       command[#command + 1] = "--transparent"

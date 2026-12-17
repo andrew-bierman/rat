@@ -14,14 +14,16 @@ const HELP_TEXT = `rat-chat v${VERSION}
 
 Usage:
   rat-chat new <state-dir> [--owner <bin>] [--transparent] [--theme <name>] [-- <agent> ...]
-  rat-chat open <state-dir> [--transparent] [--theme <name>]
-  rat-chat serve <state-dir> [--port <n>] [--theme <name>]
+  rat-chat open <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
+  rat-chat resume <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
+  rat-chat serve <state-dir> [--owner <bin>] [--port <n>] [--theme <name>]
   rat-chat setup
   rat-chat --help | --version
 
 Commands:
   new     Start or connect to rat-rex-owner for <state-dir> and open PixelGUI
-  open    Connect to an existing rat-rex-owner at <state-dir> and open PixelGUI
+  open    Connect to or resume rat-rex-owner at <state-dir> and open PixelGUI
+  resume  Resume a saved rat-rex-owner session at <state-dir> and open PixelGUI
   serve   Start the loopback HTTP/SSE bridge and print { url, token, port } JSON
   setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
 
@@ -35,7 +37,7 @@ Options:
 `;
 
 interface ParsedArgs {
-  command: "new" | "open" | "serve" | "setup" | "help" | "version";
+  command: "new" | "open" | "resume" | "serve" | "setup" | "help" | "version";
   stateDir?: string;
   ownerBin: string;
   transparent: boolean;
@@ -60,7 +62,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   if (cmd === "setup") {
     return { command: "setup", ownerBin: "rat-rex-owner", transparent: false, port: 0, agentArgs: [] };
   }
-  if (cmd !== "new" && cmd !== "open" && cmd !== "serve") {
+  if (cmd !== "new" && cmd !== "open" && cmd !== "resume" && cmd !== "serve") {
     throw new Error(`Unknown command "${cmd}". Run "rat-chat --help" for usage.`);
   }
 
@@ -281,37 +283,28 @@ export function resolvePixelAppEntry(): string {
   );
 }
 
-async function ensureOwnerReady(
+async function spawnDetachedOwner(
   owner: OwnerClient,
   ownerBin: string,
-  agentArgs: string[],
-): Promise<ChildProcess | null> {
-  try {
-    await owner.discover();
-    return null;
-  } catch {
-    if (agentArgs.length === 0) {
-      throw new Error(
-        `No running rat-rex-owner at ${owner.socketPath}. Pass "-- <agent> ..." to start one.`,
-      );
-    }
-  }
+  ownerArgs: string[],
+): Promise<void> {
+  fs.mkdirSync(owner.stateDir, { recursive: true, mode: 0o700 });
+  const stderrLogPath = path.join(owner.stateDir, "owner.stderr.log");
+  const stderrFd = fs.openSync(stderrLogPath, "w+", 0o600);
 
-  fs.mkdirSync(path.dirname(owner.stateDir), { recursive: true });
-  const child = spawn(ownerBin, [owner.stateDir, "create", ...agentArgs], {
-    stdio: ["ignore", "ignore", "pipe"],
-    detached: false,
-  });
+  let child: ChildProcess;
+  try {
+    child = spawn(ownerBin, [owner.stateDir, ...ownerArgs], {
+      stdio: ["ignore", "ignore", stderrFd],
+      detached: true,
+    });
+  } catch (err) {
+    fs.closeSync(stderrFd);
+    throw err;
+  }
 
   let spawnError: Error | null = null;
   let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  let stderrOutput = "";
-  child.stderr?.setEncoding("utf8");
-  child.stderr?.on("data", (chunk: string) => {
-    if (stderrOutput.length < 4096) {
-      stderrOutput += chunk;
-    }
-  });
   child.once("error", (err) => {
     spawnError = err;
   });
@@ -319,32 +312,85 @@ async function ensureOwnerReady(
     exitInfo = { code, signal };
   });
 
-  const deadline = Date.now() + 10_000;
-  while (Date.now() < deadline) {
-    if (spawnError) {
-      throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
+  const readStderrDetail = (): string => {
+    try {
+      return fs.readFileSync(stderrLogPath, "utf8").trim();
+    } catch {
+      return "";
     }
-    if (exitInfo) {
-      const detail = stderrOutput.trim();
-      const status =
-        exitInfo.signal !== null ? `signal ${exitInfo.signal}` : `exit code ${exitInfo.code ?? 1}`;
+  };
+
+  try {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if (spawnError) {
+        throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
+      }
+      if (exitInfo) {
+        const detail = readStderrDetail();
+        const status =
+          exitInfo.signal !== null ? `signal ${exitInfo.signal}` : `exit code ${exitInfo.code ?? 1}`;
+        throw new Error(
+          `${ownerBin} exited (${status}) before creating ${owner.socketPath}${detail ? `: ${detail}` : ""}`,
+        );
+      }
+      try {
+        await owner.discover();
+        child.unref();
+        return;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+
+    child.kill("SIGTERM");
+    const detail = readStderrDetail();
+    throw new Error(
+      `Timed out waiting for ${ownerBin} at ${owner.socketPath}${detail ? `: ${detail}` : "."}`,
+    );
+  } finally {
+    fs.closeSync(stderrFd);
+  }
+}
+
+async function ensureOwnerReady(
+  owner: OwnerClient,
+  ownerBin: string,
+  agentArgs: string[],
+): Promise<void> {
+  try {
+    await owner.discover();
+    return;
+  } catch {
+    if (agentArgs.length === 0) {
       throw new Error(
-        `${ownerBin} exited (${status}) before creating ${owner.socketPath}${detail ? `: ${detail}` : ""}`,
+        `No running rat-rex-owner at ${owner.socketPath}. Pass "-- <agent> ..." to start one.`,
       );
     }
+  }
+  await spawnDetachedOwner(owner, ownerBin, ["create", ...agentArgs]);
+}
+
+async function ensureOwnerOpenOrResume(
+  owner: OwnerClient,
+  ownerBin: string,
+  forceResume = false,
+): Promise<void> {
+  if (!forceResume) {
     try {
       await owner.discover();
-      return child;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
+      return;
+    } catch (err) {
+      const launchPath = path.join(owner.stateDir, "launch.json");
+      if (!fs.existsSync(launchPath)) {
+        throw err;
+      }
     }
+  } else if (!fs.existsSync(path.join(owner.stateDir, "launch.json"))) {
+    throw new Error(`No saved session (launch.json) found at ${owner.stateDir}.`);
   }
 
-  child.kill("SIGTERM");
-  const detail = stderrOutput.trim();
-  throw new Error(
-    `Timed out waiting for ${ownerBin} at ${owner.socketPath}${detail ? `: ${detail}` : "."}`,
-  );
+  await spawnDetachedOwner(owner, ownerBin, ["resume"]);
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -479,21 +525,19 @@ async function main(): Promise<number> {
 
   const stateDir = parsed.stateDir!;
   const owner = new OwnerClient(stateDir);
-  let ownerChild: ChildProcess | null = null;
 
   if (parsed.command === "new") {
-    ownerChild = await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs);
+    await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs);
+  } else if (parsed.command === "resume") {
+    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, true);
   } else {
-    await owner.discover();
+    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, false);
   }
 
   const bridge = await startBridgeServer({ owner, port: parsed.port });
 
   const shutdown = () => {
     bridge.stop(true);
-    if (ownerChild && !ownerChild.killed) {
-      ownerChild.kill("SIGTERM");
-    }
   };
 
   process.on("SIGINT", () => {
