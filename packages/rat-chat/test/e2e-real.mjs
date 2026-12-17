@@ -205,7 +205,12 @@ process.exit(0);
   // Disposable Rex 1.0.1 server setup:
   // If no live Rex server exists (CI), run on the default socket with REX_SERVER completely unset!
   // If a live Rex server already owns the default socket (dev machine), isolate on a dedicated unix:// socket.
-  const existingDefault = spawnSync(rexBin, ["server", "status", "--autostart=false"], { encoding: "utf8" });
+  const probeEnv = { ...process.env };
+  delete probeEnv.REX_SERVER;
+  const existingDefault = spawnSync(rexBin, ["server", "status", "--autostart=false"], {
+    env: probeEnv,
+    encoding: "utf8",
+  });
   const defaultOccupied = existingDefault.status === 0;
   const serverEndpoint = defaultOccupied ? `unix://${path.join(e2eRoot, "rex.sock")}` : null;
 
@@ -270,7 +275,12 @@ mod.setup({
     if (!rexServerProc.killed) {
       rexServerProc.kill("SIGTERM");
       await new Promise((r) => {
-        const t = setTimeout(r, 3000);
+        const t = setTimeout(() => {
+          if (!rexServerProc.killed) {
+            rexServerProc.kill("SIGKILL");
+          }
+          r();
+        }, 3000);
         rexServerProc.once("exit", () => {
           clearTimeout(t);
           r();
@@ -404,6 +414,7 @@ mod.setup({
     const bridge = await waitForBridgeJson(serveProc);
     const bridgeOrigin = new URL(bridge.url).origin;
 
+    let browser;
     try {
       // R6 (#69) HTTP-level check
       const rootRes = await fetch(bridge.url);
@@ -420,7 +431,7 @@ mod.setup({
 
       const { chromium } = loadPlaywright();
       const executablePath = findChromiumExecutable();
-      const browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
+      browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
       const context = await browser.newContext({ viewport: { width: 960, height: 720 } });
       const page = await context.newPage();
 
@@ -505,8 +516,8 @@ mod.setup({
       console.log("PASS: Focus original terminal against real Rex server");
 
       assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join(" | ")}`);
-      await browser.close();
     } finally {
+      await browser?.close().catch(() => {});
       serveProc.kill("SIGTERM");
       await new Promise((r) => serveProc.once("exit", r));
     }
