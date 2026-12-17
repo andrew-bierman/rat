@@ -3,7 +3,7 @@
 -- Amber usage in ~/.config/rex/init.lua:
 --   amber.setup({
 --     plugins = {
---       { "andrew-bierman/rat", opts = { renderer = "auto" } },
+--       { "andrew-bierman/rex-chat", opts = { renderer = "auto" } },
 --     },
 --   })
 --

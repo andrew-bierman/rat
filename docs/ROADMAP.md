@@ -1,14 +1,14 @@
 # Rat go-live roadmap
 
-The signed Apple silicon release [v0.1.0](https://github.com/andrew-bierman/rat/releases/tag/v0.1.0) is available on GitHub. The next slice qualifies one real OpenCode inference path in standalone Rat, publishes the approved signed arm64 build, and promotes that exact archive through the installer.
+The signed Apple silicon release [v0.1.0](https://github.com/andrew-bierman/rex-chat/releases/tag/v0.1.0) is available on GitHub. The next slice qualifies one real OpenCode inference path in standalone Rat, publishes the approved signed arm64 build, and promotes that exact archive through the installer.
 
 ## Shipped and verified
 
-- The annotated `v0.1.0` tag resolves to `214b951b5b8017f8dd5c86927434ce31245652d0`. The release contains `Rat.zip` (SHA-256 `72fd7c342fa996acb0b8b0af349a7bc273e94105e3ef6d9b52a0cf93bae19b1e`) and its checksum file. The signed archive passed staple and Gatekeeper checks, first launch, and the native owner lifecycle test with the extracted owner. [Release workflow](https://github.com/andrew-bierman/rat/actions/runs/48460046148/job/148857829199) · [Release receipts](RELEASING.md#candidate-and-evidence)
+- The annotated `v0.1.0` tag resolves to `214b951b5b8017f8dd5c86927434ce31245652d0`. The release contains `Rat.zip` (SHA-256 `72fd7c342fa996acb0b8b0af349a7bc273e94105e3ef6d9b52a0cf93bae19b1e`) and its checksum file. The signed archive passed staple and Gatekeeper checks, first launch, and the native owner lifecycle test with the extracted owner. [Release workflow](https://github.com/andrew-bierman/rex-chat/actions/runs/48460046148/job/148857829199) · [Release receipts](RELEASING.md#candidate-and-evidence)
 - A separate standalone UI candidate (`ca7899d1d4a6cb7562ba3f10f98808f67fb8a250`) passed the six documented flows with a deterministic ACP fixture. [Standalone UI receipt](ACP-HARNESS-MATRIX.md#standalone-ratapp-ui-e2e-receipt)
-- [PR #47](https://github.com/andrew-bierman/rat/pull/47) added the installer and install guide. The published archive passed clean-account first launch through the command-line installer on macOS 15.8.3. The README lists macOS 14 as the support floor. [Clean-account job](https://github.com/andrew-bierman/rat/actions/runs/49482050744/job/152327677966) · [Installer receipts](RELEASING.md#installer-release-checks)
+- [PR #47](https://github.com/andrew-bierman/rex-chat/pull/47) added the installer and install guide. The published archive passed clean-account first launch through the command-line installer on macOS 15.8.3. The README lists macOS 14 as the support floor. [Clean-account job](https://github.com/andrew-bierman/rex-chat/actions/runs/49482050744/job/152327677966) · [Installer receipts](RELEASING.md#installer-release-checks)
 - The December 14 preflight found OpenCode 2.4.2 on both inspected Macs and no compatible local model. It ended before Rat launched. [Local inference preflight](ACP-HARNESS-MATRIX.md#standalone-local-inference-preflight-2026-12-14)
-- [PR #49](https://github.com/andrew-bierman/rat/pull/49) added deterministic chat rejection, recovery and replay checks. [Both E2E jobs passed](https://github.com/andrew-bierman/rat/actions/runs/49625126213) at `a42b6f9119fc3d86fc1e8d3f183b6013be53c52e`. The macOS job also drove the terminal presenter through a PTY. Standalone Rat.app still needs real inference evidence.
+- [PR #49](https://github.com/andrew-bierman/rex-chat/pull/49) added deterministic chat rejection, recovery and replay checks. [Both E2E jobs passed](https://github.com/andrew-bierman/rex-chat/actions/runs/49625126213) at `a42b6f9119fc3d86fc1e8d3f183b6013be53c52e`. The macOS job also drove the terminal presenter through a PTY. Standalone Rat.app still needs real inference evidence.
 
 ## Launch queue
 
@@ -26,4 +26,4 @@ This slice qualifies standalone OpenCode. Hosted inference and exact restore wit
 
 ## Roadmap publication
 
-[PR #48](https://github.com/andrew-bierman/rat/pull/48) records the merge and queue evidence for `rat-k8xk`. On December 15, 2026 the Mac fleet Rat rig already contained all three launch tasks above with acceptance criteria and the `gasgrid-auto` label. Only the OpenCode task appeared in the ready list. The review found no distinct new blockers, leaving the request for three new tasks short by three. Reuse the existing chain to avoid duplicate dispatches. [Release evidence lessons](../AGENTS.md#rat-release-evidence)
+[PR #48](https://github.com/andrew-bierman/rex-chat/pull/48) records the merge and queue evidence for `rat-k8xk`. On December 15, 2026 the Mac fleet Rat rig already contained all three launch tasks above with acceptance criteria and the `gasgrid-auto` label. Only the OpenCode task appeared in the ready list. The review found no distinct new blockers, leaving the request for three new tasks short by three. Reuse the existing chain to avoid duplicate dispatches. [Release evidence lessons](../AGENTS.md#rat-release-evidence)
