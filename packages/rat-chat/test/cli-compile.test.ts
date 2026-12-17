@@ -260,4 +260,26 @@ describe("compiled dist/rat-chat binary", () => {
     expect(parsed.sessionId).toBe("ses_abc123");
     expect(parsed.agentArgs).toEqual(["/usr/bin/agy", "acp"]);
   });
+
+  test("parseCliArgs parses --origin-block on new and open", async () => {
+    const { parseCliArgs } = await import("../src/cli");
+    const newParsed = parseCliArgs([
+      "new",
+      "/tmp/rat-state",
+      "--origin-block",
+      "block:abc",
+      "--",
+      "/usr/bin/agy",
+      "acp",
+    ]);
+    expect(newParsed.originBlock).toBe("block:abc");
+
+    const openParsed = parseCliArgs([
+      "open",
+      "/tmp/rat-state",
+      "--origin-block",
+      "block:xyz",
+    ]);
+    expect(openParsed.originBlock).toBe("block:xyz");
+  });
 });

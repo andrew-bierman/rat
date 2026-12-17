@@ -130,7 +130,7 @@ sys.exit(1)
     XDG_CACHE_HOME: xdgCache,
     XDG_DATA_HOME: xdgData,
     TMPDIR: e2eRoot,
-    REX_BLOCK: "block:e2e-1",
+    REX_BLOCK: "block:e2e-floater-1",
   };
   delete testEnv.REX_SERVER; // #64: prove rat-rex-owner works with REX_SERVER unset!
 
@@ -167,10 +167,10 @@ process.exit(0);
 
   const python3Bin = execFileSync("which", ["python3"], { encoding: "utf8" }).trim();
 
-  // #64 + #67: Start rat-rex-owner via `rex-chat new` with REX_SERVER unset, then exit rex-chat and verify owner stays alive!
+  // #64 + #67: Start rat-rex-owner via `rex-chat new` with REX_SERVER unset and --origin-block, then exit rex-chat and verify owner stays alive!
   const newProc = spawn(
     isolatedRexChat,
-    ["new", stateDir, "--owner", ownerBin, "--", python3Bin, acpAgent],
+    ["new", stateDir, "--owner", ownerBin, "--origin-block", "block:e2e-source-1", "--", python3Bin, acpAgent],
     {
       env: {
         ...testEnv,
@@ -196,7 +196,8 @@ process.exit(0);
   const discoverOut = execFileSync(ownerBin, [stateDir, "discover"], { env: testEnv, encoding: "utf8" });
   const discovered = JSON.parse(discoverOut);
   assert.equal(discovered.acp_session_id, "real-e2e-session");
-  console.log("PASS #64 #65 #66 #67: REX_SERVER optional, standalone pixel-app.cjs materialized, owner detached & alive");
+  assert.equal(discovered.rex.block_id, "block:e2e-source-1");
+  console.log("PASS #64 #65 #66 #67: REX_SERVER optional, --origin-block bound, standalone pixel-app.cjs materialized, owner detached & alive");
 
   // Start real bridge server via isolated rex-chat serve --theme dark
   let serveProc = spawn(isolatedRexChat, ["serve", stateDir, "--owner", ownerBin, "--theme", "dark"], {
@@ -310,8 +311,8 @@ process.exit(0);
     ]);
     assert.equal(focusRes.status(), 200);
     const focusTxt = fs.readFileSync(focusLog, "utf8");
-    assert(focusTxt.includes("focus -s session:e2e-1 block:e2e-1"), `Unexpected focus log: ${focusTxt}`);
-    console.log("PASS UI: Focus original terminal");
+    assert(focusTxt.includes("focus -s session:e2e-1 block:e2e-source-1"), `Unexpected focus log: ${focusTxt}`);
+    console.log("PASS UI: Focus original terminal (targets source block)");
 
     // 7. ?theme=catppuccin-mocha
     const themePage = await context.newPage();
@@ -329,13 +330,13 @@ process.exit(0);
     await new Promise((r) => serveProc.once("exit", r));
   }
 
-  // #68: Kill rat-rex-owner (leaving stale sock + launch.json + journal) and verify rex-chat serve auto-resumes!
+  // #68: Kill rat-rex-owner (leaving stale sock + launch.json + journal) and verify rex-chat serve auto-resumes from a DIFFERENT floater block!
   execFileSync("pkill", ["-f", `${stateDir} create`], { stdio: "ignore" });
   await new Promise((r) => setTimeout(r, 400));
   assert(fs.existsSync(path.join(stateDir, "launch.json")), "launch.json must exist for resume");
 
-  const resumedServe = spawn(isolatedRexChat, ["serve", stateDir, "--owner", ownerBin], {
-    env: testEnv,
+  const resumedServe = spawn(isolatedRexChat, ["serve", stateDir, "--owner", ownerBin, "--origin-block", "block:e2e-source-1"], {
+    env: { ...testEnv, REX_BLOCK: "block:e2e-floater-2" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   try {
@@ -350,7 +351,7 @@ process.exit(0);
       snap.history.some((t) => t.reply.includes("APPROVED_TOOL_OK")),
       "Resumed session must replay prior history",
     );
-    console.log("PASS #68: Auto-resume after owner exit recovers saved session and history");
+    console.log("PASS #68: Cross-floater auto-resume after owner exit recovers saved session and history");
   } finally {
     resumedServe.kill("SIGTERM");
     await new Promise((r) => resumedServe.once("exit", r));
@@ -358,6 +359,109 @@ process.exit(0);
       execFileSync("pkill", ["-f", `${stateDir} resume`], { stdio: "ignore" });
     } catch {
       // ignore if already exited
+    }
+  }
+
+  // Exact --session-id attach E2E
+  const attachStateDir = path.join(e2eRoot, "state-attach");
+  const attachProc = spawn(
+    isolatedRexChat,
+    [
+      "new",
+      attachStateDir,
+      "--owner",
+      ownerBin,
+      "--session-id",
+      discovered.acp_session_id,
+      "--origin-block",
+      "block:e2e-source-2",
+      "--",
+      python3Bin,
+      acpAgent,
+    ],
+    {
+      env: {
+        ...testEnv,
+        REX_BLOCK: "block:e2e-floater-3",
+        PIXEL_PACKAGE_DIR: fakePixelPkg,
+        PIXEL_ELECTRON_APP: fakeElectron,
+      },
+      stdio: ["ignore", "pipe", "pipe"],
+    },
+  );
+  let attachStderr = "";
+  attachProc.stderr.on("data", (d) => {
+    attachStderr += d.toString();
+  });
+  try {
+    const attachCode = await new Promise((resolve) => attachProc.once("exit", resolve));
+    assert.equal(attachCode, 0, `rex-chat new --session-id failed (${attachCode}): ${attachStderr}`);
+    const attachDiscover = JSON.parse(
+      execFileSync(ownerBin, [attachStateDir, "discover"], { env: testEnv, encoding: "utf8" }),
+    );
+    assert.equal(attachDiscover.acp_session_id, discovered.acp_session_id);
+    assert.equal(attachDiscover.rex.block_id, "block:e2e-source-2");
+    console.log("PASS attach: --session-id attaches to exact ACP session ID");
+  } finally {
+    try {
+      execFileSync("pkill", ["-f", `${attachStateDir} attach`], { stdio: "ignore" });
+    } catch {
+      // ignore
+    }
+  }
+
+  // Minimal launchd PATH (/usr/bin:/bin:/usr/sbin:/sbin) + #!/usr/bin/env node wrapper E2E
+  const minHome = path.join(e2eRoot, "min-home");
+  const minLocalBin = path.join(minHome, ".local/bin");
+  fs.mkdirSync(minLocalBin, { recursive: true });
+  fs.symlinkSync(process.execPath, path.join(minLocalBin, "node"));
+  fs.symlinkSync(rexShim, path.join(minLocalBin, "rex"));
+
+  const nodeAcpWrapper = path.join(e2eRoot, "node-acp-wrapper.mjs");
+  fs.writeFileSync(
+    nodeAcpWrapper,
+    `#!/usr/bin/env node
+import { spawnSync } from "node:child_process";
+const res = spawnSync(${JSON.stringify(python3Bin)}, [${JSON.stringify(acpAgent)}], { stdio: "inherit" });
+process.exit(res.status ?? 1);
+`,
+    "utf8",
+  );
+  fs.chmodSync(nodeAcpWrapper, 0o755);
+
+  const minPathStateDir = path.join(e2eRoot, "state-minpath");
+  const minPathEnv = {
+    HOME: minHome,
+    PATH: "/usr/bin:/bin:/usr/sbin:/sbin",
+    XDG_CACHE_HOME: xdgCache,
+    XDG_DATA_HOME: xdgData,
+    TMPDIR: e2eRoot,
+    REX_BLOCK: "block:e2e-floater-4",
+    PIXEL_PACKAGE_DIR: fakePixelPkg,
+    PIXEL_ELECTRON_APP: fakeElectron,
+  };
+  const minPathProc = spawn(
+    isolatedRexChat,
+    ["new", minPathStateDir, "--owner", ownerBin, "--origin-block", "block:e2e-source-3", "--", nodeAcpWrapper],
+    { env: minPathEnv, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  let minPathStderr = "";
+  minPathProc.stderr.on("data", (d) => {
+    minPathStderr += d.toString();
+  });
+  try {
+    const minPathCode = await new Promise((resolve) => minPathProc.once("exit", resolve));
+    assert.equal(minPathCode, 0, `minimal-PATH rex-chat new failed (${minPathCode}): ${minPathStderr}`);
+    const minDiscover = JSON.parse(
+      execFileSync(ownerBin, [minPathStateDir, "discover"], { env: minPathEnv, encoding: "utf8" }),
+    );
+    assert.equal(minDiscover.acp_session_id, "real-e2e-session");
+    console.log("PASS min-PATH: #!/usr/bin/env node ACP adapter works under /usr/bin:/bin:/usr/sbin:/sbin");
+  } finally {
+    try {
+      execFileSync("pkill", ["-f", `${minPathStateDir} create`], { stdio: "ignore" });
+    } catch {
+      // ignore
     }
   }
 
