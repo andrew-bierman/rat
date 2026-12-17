@@ -1,4 +1,4 @@
--- Explicit opt-in actions for the configured renderer (PixelGUI or legacy TUI/HTML).
+-- Rex Chat actions for the PixelGUI renderer.
 local function expand_home(path)
   if type(path) ~= "string" then return path end
   local home = os.getenv("HOME")
@@ -59,6 +59,7 @@ local function find_binary(name_or_path)
     fallbacks[#fallbacks + 1] = home_clean .. "/.local/bin/" .. expanded
     fallbacks[#fallbacks + 1] = home_clean .. "/.bun/bin/" .. expanded
     fallbacks[#fallbacks + 1] = home_clean .. "/.opencode/bin/" .. expanded
+    fallbacks[#fallbacks + 1] = home_clean .. "/.local/share/mise/shims/" .. expanded
   end
   fallbacks[#fallbacks + 1] = "/opt/homebrew/bin/" .. expanded
   fallbacks[#fallbacks + 1] = "/usr/local/bin/" .. expanded
@@ -92,22 +93,36 @@ local function session_state_dir(block_id)
   return sessions_root_dir() .. "/" .. sanitize_block_id(block_id)
 end
 
-local RECOGNIZED_AGENTS = {
-  opencode = true,
-  gemini = true,
-  claude = true,
-  codex = true,
+local BUILTIN_AGENTS = {
+  { key = "agy", title = "+ New Antigravity (agy) ACP Chat", bin = "agy", args = { "acp" }, processes = { "agy" } },
+  { key = "claude", title = "+ New Claude ACP Chat", bin = "claude-agent-acp", args = {}, processes = { "claude" } },
+  { key = "codex", title = "+ New Codex ACP Chat", bin = "codex-acp", args = {}, processes = { "codex" } },
+  { key = "pi", title = "+ New Pi ACP Chat", bin = "pi-acp", args = {}, processes = { "pi" } },
+  { key = "opencode", title = "+ New OpenCode ACP Chat", bin = "opencode", args = { "acp" }, processes = { "opencode" } },
+  { key = "copilot", title = "+ New Copilot ACP Chat", bin = "copilot", args = { "--acp" }, processes = { "copilot" } },
+  { key = "kiro", title = "+ New Kiro ACP Chat", bin = "kiro-cli", args = { "acp" }, processes = { "kiro", "kiro-cli" } },
+  { key = "vibe", title = "+ New Mistral Vibe ACP Chat", bin = "vibe-acp", args = {}, processes = { "vibe", "mistral-vibe" } },
+  { key = "cursor", title = "+ New Cursor ACP Chat", bin = "cursor-agent", args = { "acp" }, processes = { "cursor-agent" } },
+  { key = "qwen", title = "+ New Qwen ACP Chat", bin = "qwen", args = { "--acp" }, processes = { "qwen" } },
+  { key = "gemini", title = "+ New Gemini ACP Chat", bin = "gemini", args = { "--acp" }, processes = { "gemini" }, show_in_new = false },
 }
 
-local function has_tui_config(options)
-  return options.python ~= nil or options.launcher ~= nil or options.config ~= nil
+local BUILTIN_BY_KEY = {}
+for _, spec in ipairs(BUILTIN_AGENTS) do
+  BUILTIN_BY_KEY[spec.key] = spec
 end
 
-local function validate_tui_options(options)
-  for _, field in ipairs({"python", "launcher", "config"}) do
-    assert(type(options[field]) == "string" and options[field]:sub(1, 1) == "/",
-      "Set the absolute Rat pane " .. field .. " path")
+local function copy_command_with_resolved_bin(cmd)
+  if type(cmd) ~= "table" or #cmd == 0 then return nil end
+  local resolved = find_binary(cmd[1])
+  if not resolved then
+    return nil
   end
+  local out = { resolved }
+  for i = 2, #cmd do
+    out[#out + 1] = cmd[i]
+  end
+  return out
 end
 
 return function(options)
@@ -115,8 +130,8 @@ return function(options)
   assert(type(options) == "table", "Rat pane options must be a table")
 
   local renderer = options.renderer or "auto"
-  assert(renderer == "pixel" or renderer == "tui" or renderer == "auto",
-    "Set renderer to pixel, tui, or auto")
+  assert(renderer == "pixel" or renderer == "auto",
+    "Set renderer to pixel or auto")
   local placement = options.placement or "auto"
   assert(placement == "auto" or placement == "panel" or placement == "split",
     "Set placement to auto, panel, or split")
@@ -127,8 +142,6 @@ return function(options)
     "transparent must be a boolean")
   assert(options.ssh == nil or type(options.ssh) == "boolean",
     "ssh must be a boolean")
-  assert(options.legacy_rat_actions == nil or type(options.legacy_rat_actions) == "boolean",
-    "legacy_rat_actions must be a boolean")
   if options.bin ~= nil then
     assert(type(options.bin) == "string" and options.bin ~= "",
       "Set options.bin to a non-empty rex-chat/rat-chat path or binary name")
@@ -137,54 +150,147 @@ return function(options)
     assert(type(options.theme) == "string" and options.theme ~= "",
       "Set options.theme to a non-empty theme name")
   end
+  assert(options.agents == nil or type(options.agents) == "table",
+    "options.agents must be a list of custom agent specs")
 
-  if renderer == "tui" or (renderer == "auto" and has_tui_config(options)) then
-    validate_tui_options(options)
-  end
-
-  local function resolve_mode()
-    if renderer == "tui" then
-      return "tui", nil
-    end
+  local function resolve_bin()
     local bin = options.bin and find_binary(options.bin)
       or (not options.bin and (find_binary("rex-chat") or find_binary("rat-chat")))
     if bin then
-      return "pixel", bin
+      return bin
     end
-    if renderer == "pixel" then
-      error("rex-chat/rat-chat binary not found; set options.bin or install rex-chat on PATH or .amber/bin", 0)
+    error("rex-chat/rat-chat binary not found; set options.bin or install rex-chat on PATH or .amber/bin", 0)
+  end
+
+  local custom_agents = {}
+  local process_lookup = {}
+  for _, spec in ipairs(BUILTIN_AGENTS) do
+    for _, proc in ipairs(spec.processes or {}) do
+      process_lookup[proc] = { key = spec.key, spec = spec }
     end
-    if has_tui_config(options) then
-      validate_tui_options(options)
-      return "tui", nil
+  end
+  if type(options.agents) == "table" then
+    for i, spec in ipairs(options.agents) do
+      assert(type(spec) == "table", "Each entry in options.agents must be a table")
+      local cmd = nil
+      if type(spec.command) == "table" and #spec.command > 0 then
+        cmd = spec.command
+      elseif type(spec.bin) == "string" and spec.bin ~= "" then
+        cmd = { spec.bin }
+        if type(spec.args) == "table" then
+          for _, a in ipairs(spec.args) do
+            cmd[#cmd + 1] = a
+          end
+        end
+      else
+        error("Each entry in options.agents must define command or bin", 0)
+      end
+      local key = spec.key or spec.id or spec.name or ("custom-" .. tostring(i))
+      local label_name = spec.name or spec.key or basename(cmd[1]) or "Custom"
+      local title = spec.title or ("+ New " .. tostring(label_name) .. " ACP Chat")
+      local entry = {
+        key = tostring(key),
+        title = title,
+        command = cmd,
+      }
+      custom_agents[#custom_agents + 1] = entry
+      local procs = spec.processes or spec.process
+      if type(procs) == "string" and procs ~= "" then
+        process_lookup[procs] = { key = entry.key, custom = entry }
+      elseif type(procs) == "table" then
+        for _, p in ipairs(procs) do
+          if type(p) == "string" and p ~= "" then
+            process_lookup[p] = { key = entry.key, custom = entry }
+          end
+        end
+      end
     end
-    error("rex-chat/rat-chat binary not found and no legacy python/launcher/config fallback is configured", 0)
   end
 
   local function resolve_agent_command(agent_name)
-    if agent_name == "opencode" then
-      local bin = find_binary("opencode")
-      if bin then return { bin, "acp" } end
-    elseif agent_name == "gemini" then
-      local bin = find_binary("gemini")
-      if bin then return { bin, "--acp" } end
-    elseif agent_name == "claude" then
-      local bin = find_binary("claude-agent-acp")
-      if bin then return { bin } end
-      if type(options.agent) == "table" and #options.agent > 0 then
-        return options.agent
+    local proc_entry = process_lookup[agent_name]
+    if proc_entry and proc_entry.custom then
+      return copy_command_with_resolved_bin(proc_entry.custom.command)
+    end
+    local spec = (proc_entry and proc_entry.spec) or BUILTIN_BY_KEY[agent_name]
+    if spec then
+      local bin = find_binary(spec.bin)
+      if bin then
+        local out = { bin }
+        for _, a in ipairs(spec.args or {}) do
+          out[#out + 1] = a
+        end
+        return out
       end
-    elseif agent_name == "codex" then
-      local bin = find_binary("codex-acp")
-      if bin then return { bin } end
-      if type(options.agent) == "table" and #options.agent > 0 then
+      if (spec.key == "claude" or spec.key == "codex" or spec.key == "pi")
+        and type(options.agent) == "table" and #options.agent > 0 then
         return options.agent
       end
     end
     return nil
   end
 
-  local function detect_pane_agent(session_id, block_id)
+  local function snapshot_process_table()
+    if type(rex.exec) ~= "function" then
+      return nil
+    end
+    local ok, res, err = pcall(rex.exec, { "ps", "-eo", "pid=,ppid=,comm=" }, { timeout = 2 })
+    if not ok or err or not res then
+      return nil
+    end
+    local out = type(res) == "table" and res.stdout or (type(res) == "string" and res or "")
+    if type(out) ~= "string" or out == "" then
+      return nil
+    end
+    local children = {}
+    for line in out:gmatch("[^\r\n]+") do
+      local pid_s, ppid_s, comm = line:match("^%s*(%d+)%s+(%d+)%s+(.+)$")
+      if pid_s and ppid_s and comm then
+        local pid = tonumber(pid_s)
+        local ppid = tonumber(ppid_s)
+        if pid and ppid then
+          local list = children[ppid]
+          if not list then
+            list = {}
+            children[ppid] = list
+          end
+          list[#list + 1] = { pid = pid, comm = comm:gsub("%s+$", "") }
+        end
+      end
+    end
+    return children
+  end
+
+  local function find_descendant_agent(root_pid, proc_table)
+    if type(root_pid) ~= "number" or type(proc_table) ~= "table" then
+      return nil
+    end
+    local queue = { { pid = root_pid, depth = 0 } }
+    local visited = { [root_pid] = true }
+    local head = 1
+    while head <= #queue do
+      local cur = queue[head]
+      head = head + 1
+      if cur.depth < 6 then
+        local kids = proc_table[cur.pid]
+        if kids then
+          for _, k in ipairs(kids) do
+            if not visited[k.pid] then
+              visited[k.pid] = true
+              local base = basename(k.comm)
+              if base and process_lookup[base] then
+                return base
+              end
+              queue[#queue + 1] = { pid = k.pid, depth = cur.depth + 1 }
+            end
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  local function detect_pane_agent(session_id, block_id, proc_table)
     if type(rex.block) ~= "table" or type(rex.block.call) ~= "function" then
       return nil
     end
@@ -210,9 +316,18 @@ return function(options)
     local recognized_agent = nil
     for _, raw in ipairs(candidates) do
       local base = basename(raw)
-      if base and RECOGNIZED_AGENTS[base] then
+      if base and process_lookup[base] then
         recognized_agent = base
         break
+      end
+    end
+
+    if not recognized_agent and proc_table then
+      local root_pid = (type(info.foreground) == "table" and info.foreground.pid)
+        or (type(info.child) == "table" and info.child.pid)
+        or nil
+      if type(root_pid) == "number" then
+        recognized_agent = find_descendant_agent(root_pid, proc_table)
       end
     end
 
@@ -252,13 +367,16 @@ return function(options)
     return sessions
   end
 
-  local function collect_block_ids(node, seen, out)
+  local function collect_blocks(node, seen, out, win_label)
     if type(node) ~= "table" then return end
+    local current_label = (type(node.window_id) == "string" and type(node.label) == "string" and node.label ~= "")
+      and node.label
+      or win_label
     if type(node.block) == "table" then
       local id = node.block.id or node.block.block_id
       if type(id) == "string" and id ~= "" and not seen[id] then
         seen[id] = true
-        out[#out + 1] = id
+        out[#out + 1] = { block_id = id, window_label = current_label }
       end
     end
     if type(node.blocks) == "table" then
@@ -267,55 +385,52 @@ return function(options)
           local id = blk.id or blk.block_id or (type(k) == "string" and k or nil)
           if type(id) == "string" and id ~= "" and not seen[id] then
             seen[id] = true
-            out[#out + 1] = id
+            out[#out + 1] = { block_id = id, window_label = current_label }
           end
         end
       end
     end
-    for _, key in ipairs({ "layout", "children", "tabs", "layers", "first", "second" }) do
+    for _, key in ipairs({ "windows", "layers", "layout", "children", "tabs", "first", "second" }) do
       if type(node[key]) == "table" then
-        collect_block_ids(node[key], seen, out)
+        collect_blocks(node[key], seen, out, current_label)
       end
     end
     for i = 1, #node do
       if type(node[i]) == "table" then
-        collect_block_ids(node[i], seen, out)
+        collect_blocks(node[i], seen, out, current_label)
       end
     end
   end
 
-  local function discover_agent_panes(session_id)
+  local function discover_agent_panes(session_id, proc_table)
     local panes = {}
     local ok, view, err = pcall(rex.call, "session.view", { session_id = session_id })
     if not ok or err or type(view) ~= "table" then
       return panes
     end
-    local block_ids = {}
-    collect_block_ids(view, {}, block_ids)
-    for _, block_id in ipairs(block_ids) do
-      local info = detect_pane_agent(session_id, block_id)
+    local blocks = {}
+    collect_blocks(view, {}, blocks, nil)
+    for _, b in ipairs(blocks) do
+      local info = detect_pane_agent(session_id, b.block_id, proc_table)
       if info and info.agent and info.command then
+        info.window_label = b.window_label
         panes[#panes + 1] = info
       end
     end
     return panes
   end
 
-  local function resolve_placement(args, mode, is_rat_chat)
+  local function resolve_placement(args, _is_rex_chat)
     local effective = (args and args.placement) or placement
     assert(effective == "auto" or effective == "panel" or effective == "split",
       "Set placement to auto, panel, or split")
-    if is_rat_chat then
-      if effective == "split" then return "split" end
-      if effective == "panel" then return "panel" end
-      return mode == "pixel" and "panel" or "split"
-    end
-    return effective == "panel" and "panel" or "split"
+    if effective == "split" then return "split" end
+    return "panel"
   end
 
-  local function launch(ctx, args, action, is_rat_chat)
-    local mode, bin = resolve_mode()
-    local allow_remote = (mode == "pixel" and options.ssh == true)
+  local function launch(ctx, args, action, is_rex_chat)
+    local bin = resolve_bin()
+    local allow_remote = (options.ssh == true)
     if not ctx.session_id or not ctx.block_id or (ctx.server and not allow_remote) then
       error("Choose a local Rex terminal pane", 0)
     end
@@ -323,80 +438,95 @@ return function(options)
       error("Set state to an absolute path", 0)
     end
 
-    local command
     local agent_cmd = (type(args.agent) == "table" and #args.agent > 0) and args.agent or options.agent
-    if mode == "pixel" then
-      command = { bin, action, args.state }
-      if action == "new" then
-        local owner_bin = nil
-        if type(options.owner) == "string" and options.owner ~= "" then
-          owner_bin = expand_home(options.owner)
-        else
-          owner_bin = find_binary("rat-rex-owner")
-        end
-        if owner_bin then
-          command[#command + 1] = "--owner"
-          command[#command + 1] = owner_bin
-        end
+    local command = { bin, action, args.state }
+    if action == "new" then
+      local owner_bin = nil
+      if type(options.owner) == "string" and options.owner ~= "" then
+        owner_bin = expand_home(options.owner)
+      else
+        owner_bin = find_binary("rat-rex-owner")
       end
-      if options.transparent == true then
-        command[#command + 1] = "--transparent"
+      if owner_bin then
+        command[#command + 1] = "--owner"
+        command[#command + 1] = owner_bin
       end
-      local theme = (args and type(args.theme) == "string" and args.theme ~= "") and args.theme or options.theme
-      if theme then
-        command[#command + 1] = "--theme"
-        command[#command + 1] = theme
+    end
+    if options.transparent == true then
+      command[#command + 1] = "--transparent"
+    end
+    local theme = (args and type(args.theme) == "string" and args.theme ~= "") and args.theme or options.theme
+    if theme then
+      command[#command + 1] = "--theme"
+      command[#command + 1] = theme
+    end
+    if action == "new" and type(agent_cmd) == "table" and #agent_cmd > 0 then
+      command[#command + 1] = "--"
+      for _, arg in ipairs(agent_cmd) do
+        command[#command + 1] = arg
       end
-      if action == "new" and type(agent_cmd) == "table" and #agent_cmd > 0 then
-        command[#command + 1] = "--"
-        for _, arg in ipairs(agent_cmd) do
-          command[#command + 1] = arg
-        end
-      end
-    else
-      command = {
-        options.python, options.launcher, "--config", options.config, action, args.state,
-      }
     end
 
-    local block_options = { command = command }
+    local block_options = {
+      shell = "none",
+      command = command,
+      exit = { on_completion = false },
+    }
     if type(args.cwd) == "string" and args.cwd ~= "" then
       block_options.cwd = args.cwd
     end
-    local layout = { block = {
-      flavor = "com.superlogical.terminal.shell", label = "Rat ACP",
+    local block_spec = {
+      flavor = "com.superlogical.terminal.shell",
+      label = "Rex Chat",
       options = block_options,
-    } }
+    }
+    local layout = (type(rex.layout) == "table" and type(rex.layout.block) == "function")
+      and rex.layout.block(block_spec)
+      or { block = block_spec }
 
-    local target_placement = resolve_placement(args, mode, is_rat_chat)
+    local target_placement = resolve_placement(args, is_rex_chat)
     local result, err
     if target_placement == "panel" then
-      result, err = rex.call("session.new_layer", {
+      local layer_req = {
         session_id = ctx.session_id,
         bounds = panel_bounds,
         focus = true,
         layout = layout,
-      })
+      }
+      if type(rex.session) == "table" and type(rex.session.new_layer) == "function" then
+        result, err = rex.session.new_layer(layer_req)
+      else
+        result, err = rex.call("session.new_layer", layer_req)
+      end
     else
-      result, err = rex.call("session.new_split", {
-        session_id = ctx.session_id, anchor_id = ctx.block_id,
-        direction = "horizontal", side = "after", focus = true,
+      local split_req = {
+        session_id = ctx.session_id,
+        anchor_id = ctx.block_id,
+        direction = "horizontal",
+        side = "after",
+        focus = true,
         layout = layout,
-      })
+      }
+      if type(rex.session) == "table" and type(rex.session.new_split) == "function" then
+        result, err = rex.session.new_split(split_req)
+      else
+        result, err = rex.call("session.new_split", split_req)
+      end
     end
     if err then error(err, 0) end
     return result
   end
 
-  local function run_rat_chat(ctx, args)
+  local function run_rex_chat(ctx, args)
     args = args or {}
-    local mode = resolve_mode()
-    local allow_remote = (mode == "pixel" and options.ssh == true)
+    resolve_bin()
+    local allow_remote = (options.ssh == true)
     if not ctx.session_id or not ctx.block_id or (ctx.server and not allow_remote) then
       error("Choose a local Rex terminal pane", 0)
     end
 
-    local focused_info = detect_pane_agent(ctx.session_id, ctx.block_id)
+    local proc_table = snapshot_process_table()
+    local focused_info = detect_pane_agent(ctx.session_id, ctx.block_id, proc_table)
     local focused_cwd = focused_info and focused_info.cwd or nil
 
     if type(args.state) == "string" and args.state ~= "" then
@@ -439,22 +569,30 @@ return function(options)
     for _, s in ipairs(discover_sessions()) do
       local prefix = s.active and "attach:" or "reopen:"
       local id = prefix .. s.state_dir
-      local label = (s.active and "Attach: " or "Reopen: ") .. s.id
-      items[#items + 1] = { id = id, label = label, detail = s.state_dir }
+      local title = (s.active and "Attach: " or "Reopen: ") .. s.id
+      items[#items + 1] = {
+        id = id,
+        title = title,
+        subtitle = s.state_dir,
+        detail = s.active and "live" or "saved",
+        icon = "terminal",
+      }
       item_actions[id] = {
         action = "open",
         state = s.state_dir,
       }
     end
 
-    for _, p in ipairs(discover_agent_panes(ctx.session_id)) do
+    for _, p in ipairs(discover_agent_panes(ctx.session_id, proc_table)) do
       local id = "pane:" .. p.block_id
       local p_state = session_state_dir(p.block_id)
       local p_action = file_exists(p_state .. "/sock") and "open" or "new"
       items[#items + 1] = {
         id = id,
-        label = "Pane: " .. p.agent .. " (" .. p.block_id .. ")",
-        detail = p.cwd or p_state,
+        title = "Pane: " .. p.agent .. (p.window_label and (" — " .. p.window_label) or (" (" .. p.block_id .. ")")),
+        subtitle = p.cwd or p_state,
+        detail = p_action == "open" and "live" or "pane",
+        icon = "terminal",
       }
       item_actions[id] = {
         action = p_action,
@@ -464,24 +602,45 @@ return function(options)
       }
     end
 
-    local new_presets = {
-      { key = "opencode", label = "+ New OpenCode ACP Chat" },
-      { key = "gemini", label = "+ New Gemini ACP Chat" },
-      { key = "claude", label = "+ New Claude ACP Chat", bin = "claude-agent-acp" },
-      { key = "codex", label = "+ New Codex ACP Chat", bin = "codex-acp" },
-    }
-    for _, preset in ipairs(new_presets) do
-      local cmd = preset.bin and (function()
-        local b = find_binary(preset.bin)
-        return b and { b } or nil
-      end)() or resolve_agent_command(preset.key)
+    for _, preset in ipairs(BUILTIN_AGENTS) do
+      if preset.show_in_new ~= false then
+        local cmd = resolve_agent_command(preset.key)
+        if cmd then
+          local id = "new:" .. preset.key
+          local state_dir = session_state_dir(ctx.block_id)
+          if file_exists(state_dir .. "/sock") then
+            state_dir = session_state_dir(ctx.block_id .. "-" .. tostring(os.time()))
+          end
+          items[#items + 1] = {
+            id = id,
+            title = preset.title,
+            subtitle = focused_cwd or state_dir,
+            icon = "terminal",
+          }
+          item_actions[id] = {
+            action = "new",
+            state = state_dir,
+            agent = cmd,
+            cwd = focused_cwd,
+          }
+        end
+      end
+    end
+
+    for _, custom in ipairs(custom_agents) do
+      local cmd = copy_command_with_resolved_bin(custom.command)
       if cmd then
-        local id = "new:" .. preset.key
+        local id = "new:" .. custom.key
         local state_dir = session_state_dir(ctx.block_id)
         if file_exists(state_dir .. "/sock") then
           state_dir = session_state_dir(ctx.block_id .. "-" .. tostring(os.time()))
         end
-        items[#items + 1] = { id = id, label = preset.label, detail = focused_cwd or state_dir }
+        items[#items + 1] = {
+          id = id,
+          title = custom.title,
+          subtitle = focused_cwd or state_dir,
+          icon = "terminal",
+        }
         item_actions[id] = {
           action = "new",
           state = state_dir,
@@ -499,8 +658,9 @@ return function(options)
       end
       items[#items + 1] = {
         id = id,
-        label = "+ New Configured ACP Chat (" .. (basename(options.agent[1]) or options.agent[1]) .. ")",
-        detail = focused_cwd or state_dir,
+        title = "+ New Configured ACP Chat (" .. (basename(options.agent[1]) or options.agent[1]) .. ")",
+        subtitle = focused_cwd or state_dir,
+        icon = "terminal",
       }
       item_actions[id] = {
         action = "new",
@@ -514,7 +674,7 @@ return function(options)
       error("rex.ui.pick is not available", 0)
     end
     local chosen = rex.ui.pick {
-      title = "Rat Chat",
+      title = "Rex Chat",
       placeholder = "Search sessions, agent panes, or start new…",
       items = items,
     }
@@ -542,9 +702,9 @@ return function(options)
     title = "Chat: Open (Focused Pane or Pick)",
     category = "Chat",
     description = "Open Rex Chat for the focused TUI agent pane, or pick an existing session / agent.",
-    keywords = "rex chat ai agent acp rat claude codex gemini opencode",
+    keywords = "rex chat ai agent acp agy claude codex pi opencode copilot kiro vibe cursor qwen",
     args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
-    run = run_rat_chat,
+    run = run_rex_chat,
   }
   rex.action {
     name = "rex_chat_new",
@@ -564,30 +724,4 @@ return function(options)
     args = { state = "string", theme = "string?" },
     run = function(ctx, args) return launch(ctx, args, "open", false) end,
   }
-  if options.legacy_rat_actions == true then
-    rex.action {
-      name = "rat_pane_new",
-      title = "Rat: New ACP Pane",
-      category = "Chat",
-      keywords = "rex chat ai agent acp rat",
-      args = { state = "string", theme = "string?" },
-      run = function(ctx, args) return launch(ctx, args, "new", false) end,
-    }
-    rex.action {
-      name = "rat_pane_open",
-      title = "Rat: Reopen ACP Pane",
-      category = "Chat",
-      keywords = "rex chat ai agent acp rat",
-      args = { state = "string", theme = "string?" },
-      run = function(ctx, args) return launch(ctx, args, "open", false) end,
-    }
-    rex.action {
-      name = "rat_chat",
-      title = "Rat: Open Chat (Focused Pane or Pick)",
-      category = "Chat",
-      keywords = "rex chat ai agent acp rat",
-      args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
-      run = run_rat_chat,
-    }
-  end
 end
