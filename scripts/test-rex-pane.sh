@@ -178,6 +178,7 @@ cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/gemini"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/pi-acp"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/copilot"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/my-acp-bin"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/atuin"
 cp "$scratch/path_bin/rat-chat" "$scratch/chat_home/.local/share/mise/shims/agy"
 : > "$scratch/xdg_data/rat-chat/sessions/existing_session/sock"
 
@@ -255,8 +256,31 @@ rex = {
         status = 0,
       }, nil
     end
+    if argv[1] and argv[1]:match("atuin$") and argv[2] == "threads" then
+      return {
+        stdout = '[{"atuin_id":"01a284d6ecb6755db9c88174d6333ead","session_id":"ses_d7b29134effeC3iSNv0zxOEkbk","harness":"opencode","title":"Board Beads Ralph Review","cwd":"/Users/test/board-beads","message_count":2}]',
+        status = 0,
+      }, nil
+    end
     return { stdout = "", status = 0 }, nil
   end,
+  json = {
+    decode = function(str)
+      if str:find("Board Beads Ralph Review", 1, true) then
+        return {
+          {
+            atuin_id = "01a284d6ecb6755db9c88174d6333ead",
+            session_id = "ses_d7b29134effeC3iSNv0zxOEkbk",
+            harness = "opencode",
+            title = "Board Beads Ralph Review",
+            cwd = "/Users/test/board-beads",
+            message_count = 2,
+          },
+        }
+      end
+      return {}
+    end,
+  },
   ui = {
     pick = function(spec)
       pick_requests[#pick_requests + 1] = spec
@@ -298,7 +322,7 @@ assert(cancel_res == nil, "cancel should return nil cleanly")
 assert(#pick_requests == 1)
 assert(pick_requests[1].title == "Rex Chat", "expected picker title Rex Chat")
 local items = pick_requests[1].items
-local has_attach, has_pane, has_agy_pane, has_new_agy, has_new_oc, has_new_pi, has_new_copilot, has_new_gem, has_uninstalled = false, false, false, false, false, false, false, false, false
+local has_attach, has_pane, has_agy_pane, has_atuin_thread, has_new_agy, has_new_oc, has_new_pi, has_new_copilot, has_new_gem, has_uninstalled = false, false, false, false, false, false, false, false, false, false
 for _, item in ipairs(items) do
   assert(type(item.title) == "string" and item.title ~= "", "picker item missing title")
   assert(item.label == nil, "picker item should not use legacy label field")
@@ -318,6 +342,12 @@ for _, item in ipairs(items) do
     assert(item.title == "Pane: agy — Canal AI | AGY")
     assert(item.subtitle == "/Users/test/repo-agy")
     has_agy_pane = true
+  end
+  if item.id == "atuin:01a284d6ecb6755db9c88174d6333ead" then
+    assert(item.title == "Board Beads Ralph Review")
+    assert(item.subtitle == "opencode · /Users/test/board-beads")
+    assert(item.detail == "2 msgs")
+    has_atuin_thread = true
   end
   if item.id == "new:agy" then
     assert(item.title == "+ New Antigravity (agy) ACP Chat")
@@ -345,12 +375,22 @@ end
 assert(has_attach, "missing attach item in picker")
 assert(has_pane, "missing running agent pane item in picker")
 assert(has_agy_pane, "missing login-descendant agy pane item in picker")
+assert(has_atuin_thread, "missing Atuin thread item in picker")
 assert(has_new_agy, "missing + New Antigravity (agy) ACP Chat item in picker")
 assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
 assert(has_new_pi, "missing + New Pi ACP Chat item in picker")
 assert(has_new_copilot, "missing + New Copilot ACP Chat item in picker")
 assert(not has_new_gem, "unexpected + New Gemini ACP Chat item in picker")
 assert(not has_uninstalled, "uninstalled built-in presets should not appear in picker")
+
+-- Pick an Atuin thread -> launches with --session-id
+next_pick = { id = "atuin:01a284d6ecb6755db9c88174d6333ead" }
+actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+local c_atuin = calls[#calls].params.layout.block.options.command
+assert(c_atuin[6] == "--session-id" and c_atuin[7] == "ses_d7b29134effeC3iSNv0zxOEkbk",
+  "expected --session-id forwarded when picking Atuin thread")
+assert(c_atuin[8] == "--" and c_atuin[9] == scratch .. "/chat_home/.local/bin/opencode" and c_atuin[10] == "acp",
+  "expected opencode acp command after --session-id")
 
 -- Pick + New Antigravity (agy) ACP Chat -> launches mise shim agy acp
 next_pick = { id = "new:agy" }

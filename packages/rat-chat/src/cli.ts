@@ -13,7 +13,7 @@ const VERSION = "0.1.0";
 const HELP_TEXT = `rat-chat v${VERSION}
 
 Usage:
-  rat-chat new <state-dir> [--owner <bin>] [--transparent] [--theme <name>] [-- <agent> ...]
+  rat-chat new <state-dir> [--owner <bin>] [--session-id <id>] [--transparent] [--theme <name>] [-- <agent> ...]
   rat-chat open <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
   rat-chat resume <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
   rat-chat serve <state-dir> [--owner <bin>] [--port <n>] [--theme <name>]
@@ -28,8 +28,9 @@ Commands:
   setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
 
 Options:
-  --owner <bin>    Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
-  --transparent    Enable transparent PixelGUI WebView window
+  --owner <bin>       Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
+  --session-id <id>   Attach to an existing ACP session ID (via session/resume or session/load)
+  --transparent       Enable transparent PixelGUI WebView window
   --theme <name>   Theme preset name (default: RAT_THEME or "auto")
   --port <n>       Port for "serve" mode (default: 0 / ephemeral)
   -h, --help       Show this help message
@@ -40,6 +41,7 @@ interface ParsedArgs {
   command: "new" | "open" | "resume" | "serve" | "setup" | "help" | "version";
   stateDir?: string;
   ownerBin: string;
+  sessionId?: string;
   transparent: boolean;
   theme?: string;
   port: number;
@@ -68,6 +70,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
 
   let stateDir: string | undefined;
   let ownerBin = process.env.RAT_REX_OWNER ?? "rat-rex-owner";
+  let sessionId: string | undefined;
   let transparent = false;
   let theme = process.env.RAT_THEME || undefined;
   let port = 0;
@@ -77,6 +80,9 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     if (arg === "--owner") {
       if (i + 1 >= mainArgs.length) throw new Error("--owner requires a binary path.");
       ownerBin = mainArgs[++i];
+    } else if (arg === "--session-id") {
+      if (i + 1 >= mainArgs.length) throw new Error("--session-id requires a session ID.");
+      sessionId = mainArgs[++i];
     } else if (arg === "--transparent") {
       transparent = true;
     } else if (arg === "--theme") {
@@ -102,7 +108,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     throw new Error(`Missing <state-dir> for "${cmd}".`);
   }
 
-  return { command: cmd, stateDir, ownerBin, transparent, theme, port, agentArgs };
+  return { command: cmd, stateDir, ownerBin, sessionId, transparent, theme, port, agentArgs };
 }
 
 function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): string | null {
@@ -314,6 +320,10 @@ async function spawnDetachedOwner(
     child = spawn(ownerBin, [owner.stateDir, ...ownerArgs], {
       stdio: ["ignore", "ignore", stderrFd],
       detached: true,
+      env: {
+        ...process.env,
+        PATH: buildAugmentedPath(),
+      },
     });
   } catch (err) {
     fs.closeSync(stderrFd);
@@ -375,18 +385,27 @@ async function ensureOwnerReady(
   owner: OwnerClient,
   ownerBin: string,
   agentArgs: string[],
+  sessionId?: string,
 ): Promise<void> {
   try {
     await owner.discover();
     return;
   } catch {
-    if (agentArgs.length === 0) {
+    const canResume =
+      fs.existsSync(path.join(owner.stateDir, "launch.json")) &&
+      fs.existsSync(path.join(owner.stateDir, "journal"));
+    if (!canResume && agentArgs.length === 0) {
       throw new Error(
         `No running rat-rex-owner at ${owner.socketPath}. Pass "-- <agent> ..." to start one.`,
       );
     }
+    const ownerArgs = canResume
+      ? ["resume"]
+      : sessionId
+        ? ["attach", sessionId, ...agentArgs]
+        : ["create", ...agentArgs];
+    await spawnDetachedOwner(owner, ownerBin, ownerArgs);
   }
-  await spawnDetachedOwner(owner, ownerBin, ["create", ...agentArgs]);
 }
 
 async function ensureOwnerOpenOrResume(
@@ -419,6 +438,27 @@ function isExecutableFile(filePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function buildAugmentedPath(existingPath = process.env.PATH ?? ""): string {
+  const home = os.homedir();
+  const extraDirs = [
+    path.join(home, ".local", "bin"),
+    path.join(home, ".bun", "bin"),
+    path.join(home, ".opencode", "bin"),
+    path.join(home, ".local", "share", "mise", "shims"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
+  const seen = new Set<string>();
+  const dirs: string[] = [];
+  for (const dir of [...existingPath.split(path.delimiter), ...extraDirs]) {
+    if (dir && !seen.has(dir)) {
+      seen.add(dir);
+      dirs.push(dir);
+    }
+  }
+  return dirs.join(path.delimiter);
 }
 
 export function findJsRuntime(): string | null {
@@ -470,6 +510,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: str
 
   const env: Record<string, string | undefined> = {
     ...process.env,
+    PATH: buildAugmentedPath(),
     RAT_BRIDGE_URL: bridgeUrl,
     RAT_TRANSPARENT: transparent ? "1" : "0",
     ...(theme ? { RAT_THEME: theme } : {}),
@@ -545,7 +586,7 @@ async function main(): Promise<number> {
   const owner = new OwnerClient(stateDir);
 
   if (parsed.command === "new") {
-    await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs);
+    await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs, parsed.sessionId);
   } else if (parsed.command === "resume") {
     await ensureOwnerOpenOrResume(owner, parsed.ownerBin, true);
   } else {

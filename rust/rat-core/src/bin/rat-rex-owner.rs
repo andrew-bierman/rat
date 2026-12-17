@@ -33,7 +33,7 @@ type Result<T> = std::result::Result<T, Box<dyn Error>>;
 const MAX_REQUEST: usize = MAX_RICH_REQUEST;
 const REPLAY_PAGE_BYTES: usize = 12 * 1024 * 1024;
 const USAGE: &str =
-    "rat-rex-owner DIRECTORY create ABSOLUTE_AGENT [ARGS...] | resume | discover | focus | request";
+    "rat-rex-owner DIRECTORY create ABSOLUTE_AGENT [ARGS...] | attach ACP_SESSION_ID ABSOLUTE_AGENT [ARGS...] | resume | discover | focus | request";
 
 #[derive(Deserialize, Serialize)]
 struct Location {
@@ -254,9 +254,16 @@ impl Drop for Socket {
     }
 }
 
-fn serve(directory: &Path, create: Option<Launch>) -> Result<()> {
+enum ServeMode {
+    Create(Launch),
+    Attach(String, Launch),
+    Resume,
+}
+
+fn serve(directory: &Path, mode: ServeMode) -> Result<()> {
     let location = Location::current()?;
-    private_directory(directory, create.is_some())?;
+    let is_new = matches!(mode, ServeMode::Create(_) | ServeMode::Attach(_, _));
+    private_directory(directory, is_new)?;
     let lock = OpenOptions::new()
         .write(true)
         .create(true)
@@ -277,9 +284,8 @@ fn serve(directory: &Path, create: Option<Launch>) -> Result<()> {
     let _socket = Socket(socket);
 
     let launch_path = directory.join("launch.json");
-    let is_new = create.is_some();
-    let launch = match create {
-        Some(launch) => {
+    let (launch, attach_id) = match mode {
+        ServeMode::Create(launch) => {
             let mut file = OpenOptions::new()
                 .write(true)
                 .create_new(true)
@@ -287,9 +293,19 @@ fn serve(directory: &Path, create: Option<Launch>) -> Result<()> {
                 .open(launch_path)?;
             serde_json::to_writer(&mut file, &launch)?;
             file.sync_all()?;
-            launch
+            (launch, None)
         }
-        None => serde_json::from_reader(File::open(launch_path)?)?,
+        ServeMode::Attach(acp_id, launch) => {
+            let mut file = OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(launch_path)?;
+            serde_json::to_writer(&mut file, &launch)?;
+            file.sync_all()?;
+            (launch, Some(acp_id))
+        }
+        ServeMode::Resume => (serde_json::from_reader(File::open(launch_path)?)?, None),
     };
     let agent = StdioAcp::new(
         AcpAgentConfig::new(launch.agent).args(launch.args),
@@ -297,10 +313,10 @@ fn serve(directory: &Path, create: Option<Launch>) -> Result<()> {
     );
     let interaction = agent.interaction();
     let journal = directory.join("journal");
-    let session = if is_new {
-        Session::create(&journal, location.origin(), agent)?
-    } else {
-        Session::reopen(&journal, location.origin(), agent)?
+    let session = match (is_new, attach_id) {
+        (true, Some(acp_id)) => Session::attach(&journal, location.origin(), agent, acp_id)?,
+        (true, None) => Session::create(&journal, location.origin(), agent)?,
+        (false, _) => Session::reopen(&journal, location.origin(), agent)?,
     };
     let owner = Arc::new(Owner {
         discovery: json!({"version":1, "rex":location, "acp_session_id":session.binding().1, "prompt_capabilities":session.agent().capabilities()}),
@@ -403,18 +419,36 @@ fn run() -> Result<()> {
         }
         return serve(
             &directory,
-            Some(Launch {
+            ServeMode::Create(Launch {
                 cwd: env::current_dir()?,
                 agent,
                 args: args.collect(),
             }),
         );
     }
+    if operation == "attach" {
+        let acp_id = args.next().ok_or(USAGE)?;
+        let agent = args.next().ok_or(USAGE)?;
+        if acp_id.is_empty() || acp_id.contains('\0') || !Path::new(&agent).is_absolute() {
+            return Err(USAGE.into());
+        }
+        return serve(
+            &directory,
+            ServeMode::Attach(
+                acp_id,
+                Launch {
+                    cwd: env::current_dir()?,
+                    agent,
+                    args: args.collect(),
+                },
+            ),
+        );
+    }
     if args.next().is_some() {
         return Err(USAGE.into());
     }
     match operation.as_str() {
-        "resume" => serve(&directory, None),
+        "resume" => serve(&directory, ServeMode::Resume),
         "discover" => {
             println!("{}", call(&directory, br#"{"op":"discover"}"#)?);
             Ok(())

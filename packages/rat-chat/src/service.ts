@@ -3,6 +3,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { buildAugmentedPath } from "./cli";
 import { OwnerClient, RICH_REQUEST_LIMIT } from "./owner";
 import { DEMO_PRESETS, DemoSessionController, createDemoSessions } from "./demo-session";
 import { authorizeBearer, loadOrCreateServiceConfig } from "./service-auth";
@@ -309,6 +310,10 @@ export async function startChatService(options: ChatServiceOptions = {}): Promis
       cwd: params.cwd ?? params.preset.default_cwd ?? os.homedir(),
       detached: true,
       stdio: "ignore",
+      env: {
+        ...process.env,
+        PATH: buildAugmentedPath(),
+      },
     });
     child.unref();
     await waitForSocket(path.join(params.stateDir, "sock"));

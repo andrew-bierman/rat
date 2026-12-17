@@ -112,6 +112,17 @@ for _, spec in ipairs(BUILTIN_AGENTS) do
   BUILTIN_BY_KEY[spec.key] = spec
 end
 
+local HARNESS_TO_AGENT = {
+  antigravity = "agy",
+  ["claude-code"] = "claude",
+  codex = "codex",
+  opencode = "opencode",
+  pi = "pi",
+  copilot = "copilot",
+  kiro = "kiro",
+  vibe = "vibe",
+}
+
 local function copy_command_with_resolved_bin(cmd)
   if type(cmd) ~= "table" or #cmd == 0 then return nil end
   local resolved = find_binary(cmd[1])
@@ -367,6 +378,61 @@ return function(options)
     return sessions
   end
 
+  local function discover_atuin_threads(limit)
+    local threads = {}
+    if options.atuin_threads == false then
+      return threads
+    end
+    if type(rex.exec) ~= "function" or type(rex.json) ~= "table" or type(rex.json.decode) ~= "function" then
+      return threads
+    end
+    local atuin_bin = find_binary("atuin")
+    if not atuin_bin then
+      return threads
+    end
+    local ok, res, err = pcall(rex.exec, {
+      atuin_bin,
+      "threads",
+      "list",
+      "--this-host",
+      "--exclude-subagents",
+      "--limit",
+      tostring(limit or 100),
+      "--style",
+      "json",
+    }, { timeout = 3 })
+    if not ok or err or not res then
+      return threads
+    end
+    local out = type(res) == "table" and res.stdout or (type(res) == "string" and res or "")
+    if type(out) ~= "string" or out == "" then
+      return threads
+    end
+    local ok_json, decoded = pcall(rex.json.decode, out)
+    if not ok_json or type(decoded) ~= "table" then
+      return threads
+    end
+    for _, row in ipairs(decoded) do
+      if type(row) == "table" and type(row.atuin_id) == "string" and row.atuin_id ~= "" then
+        local harness = type(row.harness) == "string" and row.harness or ""
+        local agent_key = HARNESS_TO_AGENT[harness]
+        if agent_key then
+          threads[#threads + 1] = {
+            atuin_id = row.atuin_id,
+            session_id = type(row.session_id) == "string" and row.session_id or nil,
+            harness = harness,
+            agent_key = agent_key,
+            title = type(row.title) == "string" and row.title or nil,
+            preview = type(row.preview) == "string" and row.preview or nil,
+            cwd = (type(row.cwd) == "string" and row.cwd ~= "") and row.cwd or nil,
+            message_count = type(row.message_count) == "number" and row.message_count or nil,
+          }
+        end
+      end
+    end
+    return threads
+  end
+
   local function collect_blocks(node, seen, out, win_label)
     if type(node) ~= "table" then return end
     local current_label = (type(node.window_id) == "string" and type(node.label) == "string" and node.label ~= "")
@@ -474,6 +540,10 @@ return function(options)
     if theme then
       command[#command + 1] = "--theme"
       command[#command + 1] = theme
+    end
+    if action == "new" and type(args.session_id) == "string" and args.session_id ~= "" then
+      command[#command + 1] = "--session-id"
+      command[#command + 1] = args.session_id
     end
     if action == "new" and type(agent_cmd) == "table" and #agent_cmd > 0 then
       command[#command + 1] = "--"
@@ -685,6 +755,31 @@ return function(options)
       }
     end
 
+    for _, t in ipairs(discover_atuin_threads(options.atuin_limit or 100)) do
+      local cmd = resolve_agent_command(t.agent_key)
+      if cmd then
+        local id = "atuin:" .. t.atuin_id
+        local t_state = session_state_dir("atuin_" .. t.atuin_id)
+        local t_action = file_exists(t_state .. "/sock") and "open" or "new"
+        local raw_title = (t.title and t.title ~= "") and t.title or (t.preview and t.preview:gsub("%s+", " "):sub(1, 72)) or t.atuin_id
+        local subtitle = t.harness .. (t.cwd and (" · " .. t.cwd) or "")
+        items[#items + 1] = {
+          id = id,
+          title = raw_title,
+          subtitle = subtitle,
+          detail = t_action == "open" and "live" or (t.message_count and (tostring(t.message_count) .. " msgs") or t.harness),
+          icon = "terminal",
+        }
+        item_actions[id] = {
+          action = t_action,
+          state = t_state,
+          agent = cmd,
+          cwd = t.cwd,
+          session_id = t.session_id,
+        }
+      end
+    end
+
     if type(rex.ui) ~= "table" or type(rex.ui.pick) ~= "function" then
       error("rex.ui.pick is not available", 0)
     end
@@ -709,6 +804,7 @@ return function(options)
       theme = args.theme,
       agent = target.agent,
       cwd = target.cwd,
+      session_id = target.session_id,
     }, target.action, true)
   end
 
