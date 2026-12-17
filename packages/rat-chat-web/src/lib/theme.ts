@@ -179,7 +179,7 @@ function isValidThemeTokens(value: unknown): value is ThemeTokens {
 
 export function parseThemeParams(search: string): ThemeTokens | null {
   const params = new URLSearchParams(search);
-  const presetParam = params.get("themePreset")?.trim();
+  const presetParam = (params.get("themePreset") ?? params.get("theme"))?.trim();
   if (presetParam && Object.prototype.hasOwnProperty.call(THEME_PRESETS, presetParam)) {
     const presetTheme = THEME_PRESETS[presetParam as ThemePresetName];
     if (presetTheme) {

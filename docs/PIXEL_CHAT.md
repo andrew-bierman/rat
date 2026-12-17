@@ -21,16 +21,18 @@ Both the frontend (`packages/rat-chat-web`, using Bun's native bundler + `bun-pl
 
 ```sh
 # 1. Build the frontend assets with Bun + Tailwind v4
-bun --cwd packages/rat-chat-web install
-bun --cwd packages/rat-chat-web run build
+bun install --cwd packages/rat-chat-web
+bun run --cwd packages/rat-chat-web build
 
-# 2. Build/compile the standalone rat-chat binary (embeds the web assets)
-bun --cwd packages/rat-chat install
-bun --cwd packages/rat-chat run build
+# 2. Build/compile the standalone rat-chat binary (embeds web assets and pixel-app.cjs)
+bun install --cwd packages/rat-chat
+bun run --cwd packages/rat-chat build
 
 # 3. Bootstrap the PixelGUI Electron runtime (if using the prebuilt binary standalone)
 ./packages/rat-chat/dist/rat-chat setup
 ```
+
+Or run `./scripts/install-local.sh` to build `rat-rex-owner`, `rat-chat-web`, and `rat-chat`, install `rat-rex-owner`, `rat-chat`, `rex-chat` (symlink), and `pixel-app.cjs` into `~/.local/bin`, and run `rat-chat setup`.
 
 `rat-chat setup` installs `@zenbu-labs/pixel` into `~/.local/share/rex-pixel` (respecting `XDG_DATA_HOME`), and `rat-chat` also auto-discovers `~/.local/share/rat-chat/pixel` (legacy fallback), `PIXEL_ELECTRON_APP`, `PIXEL_PACKAGE_DIR`, local `node_modules`, and global Bun/Homebrew installs.
 
@@ -42,14 +44,16 @@ cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --featur
 
 ## Installing with Amber
 
-Add `andrew-bierman/rat` to your `~/.config/rex/init.lua`:
+Add `andrew-bierman/rex-chat` to your `~/.config/rex/init.lua`:
 
 ```lua
+local amber = dofile(os.getenv("HOME") .. "/.local/share/rex/amber/amber.lua")
+
 amber.setup({
   plugins = {
     {
-      "andrew-bierman/rat",
-      build = 'cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner && mkdir -p "$AMBER_PREFIX/bin" && cp rust/rat-core/target/release/rat-rex-owner "$AMBER_PREFIX/bin/rat-rex-owner" && bun --cwd packages/rat-chat-web install && bun --cwd packages/rat-chat-web run build && bun --cwd packages/rat-chat install && bun --cwd packages/rat-chat run build && cp packages/rat-chat/dist/rat-chat "$AMBER_PREFIX/bin/rat-chat"',
+      "andrew-bierman/rex-chat",
+      build = 'cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner && mkdir -p "$AMBER_PREFIX/bin" && cp rust/rat-core/target/release/rat-rex-owner "$AMBER_PREFIX/bin/rat-rex-owner" && bun install --cwd packages/rat-chat-web && bun run --cwd packages/rat-chat-web build && bun install --cwd packages/rat-chat && bun run --cwd packages/rat-chat build && cp packages/rat-chat/dist/rat-chat "$AMBER_PREFIX/bin/rat-chat" && ln -sf rat-chat "$AMBER_PREFIX/bin/rex-chat"',
       opts = {
         renderer = "auto",
         transparent = true,
@@ -68,9 +72,9 @@ amber build
 ```
 
 This exposes three Rex actions:
-- `rat_open_chat` (**Open as Rat Chat**)
-- `rat_pane_new` (**Rat: New ACP Pane**, `args = { state = "string" }`)
-- `rat_pane_open` (**Rat: Reopen ACP Pane**, `args = { state = "string" }`)
+- `rex_chat` (**Chat: Open (Focused Pane or Pick)**)
+- `rex_chat_new` (**Chat: New ACP Pane**, `args = { state = "string", theme = "string?" }`)
+- `rex_chat_open` (**Chat: Reopen ACP Pane**, `args = { state = "string", theme = "string?" }`)
 
 ## Configuring `rex/rat_pane.lua` Directly
 

@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process";
 import crypto from "node:crypto";
 import { createAssetResolver } from "./assets";
 import {
@@ -10,7 +11,7 @@ import {
 } from "./owner";
 
 const CSP_HEADER =
-  "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'";
+  "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'";
 
 const PERMISSION_LABELS: Record<string, string> = {
   allow_once: "Allow once",
@@ -57,6 +58,7 @@ export interface BridgeServerOptions {
   activePollMs?: number;
   idlePollMs?: number;
   keepaliveMs?: number;
+  focusTerminal?: (location: NonNullable<DiscoverResult["rex"]>) => Promise<void>;
 }
 
 export interface BridgeServer {
@@ -105,6 +107,29 @@ function buildOffers(turn: TurnSnapshot | null): OfferItem[] {
     }
   }
   return offers;
+}
+
+function defaultFocusTerminal(location: NonNullable<DiscoverResult["rex"]>): Promise<void> {
+  const sessionId = location.session_id;
+  const blockId = location.block_id;
+  if (!sessionId || !blockId) {
+    return Promise.reject(new Error("Rex terminal location unavailable."));
+  }
+  const args = ["--autostart=false", "--timeout", "3s"];
+  if (location.endpoint) {
+    args.push("-S", location.endpoint);
+  }
+  args.push("focus", "-s", sessionId, blockId);
+  return new Promise((resolve, reject) => {
+    execFile("rex", args, { timeout: 5000 }, (err, _stdout, stderr) => {
+      if (err) {
+        const detail = stderr?.trim() || err.message;
+        reject(new Error(`rex focus failed: ${detail}`));
+        return;
+      }
+      resolve();
+    });
+  });
 }
 
 function securityHeaders(extra: Record<string, string> = {}): Record<string, string> {
@@ -241,6 +266,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
     const headerToken = req.headers.get("x-rat-token");
     const panelHeader = req.headers.get("x-rat-panel");
     const queryToken = allowQueryToken ? url.searchParams.get("token") : null;
+    const cookies = parseCookies(req.headers.get("cookie"));
+    const cookieToken = cookies.rat_panel ?? null;
 
     if (allowQueryToken && queryToken !== null) {
       if (!timingSafeEqualStr(queryToken, token)) {
@@ -249,10 +276,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
       return { ok: true };
     }
 
-    if (!headerToken || !timingSafeEqualStr(headerToken, token)) {
+    const tokenCandidate = headerToken ?? cookieToken;
+    if (!tokenCandidate || !timingSafeEqualStr(tokenCandidate, token)) {
       return { ok: false, status: 401, error: "Missing or invalid X-Rat-Token." };
     }
-    if (panelHeader !== "1") {
+    if (!allowQueryToken && panelHeader !== "1") {
       return { ok: false, status: 403, error: "Missing X-Rat-Panel header." };
     }
     return { ok: true };
@@ -612,6 +640,26 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
         return jsonResponse(202, snapshot());
       }
 
+      if (pathname === "/api/focus" && req.method === "POST") {
+        const auth = isApiAuthorized(req, url, false);
+        if (!auth.ok) return jsonResponse(auth.status, { error: auth.error });
+
+        const location = discovery.rex;
+        if (!location?.session_id || !location?.block_id) {
+          return jsonResponse(400, { error: "Rex terminal location unavailable." });
+        }
+
+        const focusFn = options.focusTerminal ?? defaultFocusTerminal;
+        try {
+          await focusFn(location);
+          return jsonResponse(200, { ok: true });
+        } catch (err) {
+          return jsonResponse(502, {
+            error: err instanceof Error ? err.message : "Failed to focus terminal.",
+          });
+        }
+      }
+
       if (pathname.startsWith("/api/")) {
         return jsonResponse(404, { error: "Not found." });
       }
@@ -639,6 +687,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
           "Set-Cookie": `rat_panel=${token}; Path=/; HttpOnly; SameSite=Strict`,
         });
         return new Response(req.method === "HEAD" ? null : (asset.body as BodyInit), { status: 200, headers });
+      }
+
+      if (pathname === "/favicon.ico") {
+        return new Response(null, { status: 204, headers: securityHeaders() });
       }
 
       const asset = resolveAsset(pathname);

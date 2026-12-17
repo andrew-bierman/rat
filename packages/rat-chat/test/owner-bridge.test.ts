@@ -271,4 +271,71 @@ describe("BridgeServer HTTP + SSE + Auth", () => {
     sseController.abort();
     await readEvents.catch(() => {});
   });
+
+  test("POST /api/focus invokes focusTerminal with discovered rex location", async () => {
+    mockOwner = await startMockOwner();
+    const owner = new OwnerClient(mockOwner.stateDir);
+    let focusedLocation: { session_id?: string; block_id?: string } | null = null;
+
+    bridge = await startBridgeServer({
+      owner,
+      focusTerminal: async (loc) => {
+        focusedLocation = loc;
+      },
+    });
+
+    const unauthRes = await fetch(`${bridge.origin}/api/focus`, { method: "POST" });
+    expect(unauthRes.status).toBe(401);
+
+    const focusRes = await fetch(`${bridge.origin}/api/focus`, {
+      method: "POST",
+      headers: {
+        "X-Rat-Token": bridge.token,
+        "X-Rat-Panel": "1",
+      },
+    });
+    expect(focusRes.status).toBe(200);
+    expect(await focusRes.json()).toEqual({ ok: true });
+    const focused = focusedLocation as { session_id?: string; block_id?: string } | null;
+    expect(focused?.session_id).toBe("sess-1");
+    expect(focused?.block_id).toBe("blk-1");
+  });
+
+  test("accepts rat_panel HttpOnly cookie on /api/state (with X-Rat-Panel) and /api/events after reload", async () => {
+    mockOwner = await startMockOwner();
+    const owner = new OwnerClient(mockOwner.stateDir);
+    bridge = await startBridgeServer({ owner });
+
+    const rootRes = await fetch(bridge.url);
+    expect(rootRes.status).toBe(200);
+    const setCookie = rootRes.headers.get("set-cookie") ?? "";
+    const cookieMatch = setCookie.match(/rat_panel=([^;]+)/);
+    expect(cookieMatch?.[1]).toBe(bridge.token);
+    const cookieHeader = `rat_panel=${cookieMatch![1]}`;
+
+    // Cookie without X-Rat-Panel must still be rejected (403 CSRF check)
+    const noPanelRes = await fetch(`${bridge.origin}/api/state`, {
+      headers: { Cookie: cookieHeader },
+    });
+    expect(noPanelRes.status).toBe(403);
+
+    // Cookie + X-Rat-Panel: 1 succeeds without X-Rat-Token
+    const stateRes = await fetch(`${bridge.origin}/api/state`, {
+      headers: { Cookie: cookieHeader, "X-Rat-Panel": "1" },
+    });
+    expect(stateRes.status).toBe(200);
+
+    // SSE /api/events succeeds with Cookie alone
+    const sseController = new AbortController();
+    const eventsRes = await fetch(`${bridge.origin}/api/events`, {
+      headers: { Cookie: cookieHeader },
+      signal: sseController.signal,
+    });
+    expect(eventsRes.status).toBe(200);
+    sseController.abort();
+
+    // /favicon.ico returns 204 instead of 404
+    const favRes = await fetch(`${bridge.origin}/favicon.ico`);
+    expect(favRes.status).toBe(204);
+  });
 });

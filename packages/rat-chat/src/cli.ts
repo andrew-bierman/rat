@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { GENERATED_PIXEL_APP_CJS } from "./assets.generated";
 import { OwnerClient } from "./owner";
 import { startBridgeServer } from "./server";
 
@@ -12,14 +14,16 @@ const HELP_TEXT = `rat-chat v${VERSION}
 
 Usage:
   rat-chat new <state-dir> [--owner <bin>] [--session-id <id>] [--transparent] [--theme <name>] [-- <agent> ...]
-  rat-chat open <state-dir> [--transparent] [--theme <name>]
-  rat-chat serve <state-dir> [--port <n>] [--theme <name>]
+  rat-chat open <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
+  rat-chat resume <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
+  rat-chat serve <state-dir> [--owner <bin>] [--port <n>] [--theme <name>]
   rat-chat setup
   rat-chat --help | --version
 
 Commands:
   new     Start or connect to rat-rex-owner for <state-dir> and open PixelGUI
-  open    Connect to an existing rat-rex-owner at <state-dir> and open PixelGUI
+  open    Connect to or resume rat-rex-owner at <state-dir> and open PixelGUI
+  resume  Resume a saved rat-rex-owner session at <state-dir> and open PixelGUI
   serve   Start the loopback HTTP/SSE bridge and print { url, token, port } JSON
   setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
 
@@ -34,7 +38,7 @@ Options:
 `;
 
 interface ParsedArgs {
-  command: "new" | "open" | "serve" | "setup" | "help" | "version";
+  command: "new" | "open" | "resume" | "serve" | "setup" | "help" | "version";
   stateDir?: string;
   ownerBin: string;
   sessionId?: string;
@@ -60,7 +64,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   if (cmd === "setup") {
     return { command: "setup", ownerBin: "rat-rex-owner", transparent: false, port: 0, agentArgs: [] };
   }
-  if (cmd !== "new" && cmd !== "open" && cmd !== "serve") {
+  if (cmd !== "new" && cmd !== "open" && cmd !== "resume" && cmd !== "serve") {
     throw new Error(`Unknown command "${cmd}". Run "rat-chat --help" for usage.`);
   }
 
@@ -167,6 +171,14 @@ export function findPixelPackageDir(
 function runSetup(): number {
   const dir = getPixelBootstrapDir();
   fs.mkdirSync(dir, { recursive: true });
+  const setupTmpDir = path.join(dir, ".tmp");
+  fs.mkdirSync(setupTmpDir, { recursive: true });
+  const setupEnv = {
+    ...process.env,
+    TMPDIR: setupTmpDir,
+    TEMP: setupTmpDir,
+    TMP: setupTmpDir,
+  };
   const manifestPath = path.join(dir, "package.json");
   if (!fs.existsSync(manifestPath)) {
     fs.writeFileSync(
@@ -183,24 +195,33 @@ function runSetup(): number {
       "utf8",
     );
   }
-  process.stdout.write(`Installing @zenbu-labs/pixel runtime into ${dir}...\n`);
-  const res = spawnSync("bun", ["add", "@zenbu-labs/pixel"], {
-    cwd: dir,
-    stdio: "inherit",
-  });
-  if (res.status !== 0) {
-    return res.status ?? 1;
-  }
-  const postinstall = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "scripts", "postinstall.mjs");
-  const marker = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "electron", "dist", ".zenbu-electron-sha256");
-  if (fs.existsSync(postinstall) && !fs.existsSync(marker)) {
-    const postRes = spawnSync("node", [postinstall], { cwd: dir, stdio: "inherit" });
-    if (postRes.status !== 0) {
-      return postRes.status ?? 1;
+  try {
+    process.stdout.write(`Installing @zenbu-labs/pixel runtime into ${dir}...\n`);
+    const res = spawnSync("bun", ["add", "@zenbu-labs/pixel"], {
+      cwd: dir,
+      stdio: "inherit",
+      env: setupEnv,
+    });
+    if (res.status !== 0) {
+      return res.status ?? 1;
     }
+    const postinstall = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "scripts", "postinstall.mjs");
+    const marker = path.join(dir, "node_modules", "@zenbu-labs", "pixel", "electron", "dist", ".zenbu-electron-sha256");
+    if (fs.existsSync(postinstall) && !fs.existsSync(marker)) {
+      const postRes = spawnSync("node", [postinstall], {
+        cwd: dir,
+        stdio: "inherit",
+        env: setupEnv,
+      });
+      if (postRes.status !== 0) {
+        return postRes.status ?? 1;
+      }
+    }
+    process.stdout.write("PixelGUI runtime is ready.\n");
+    return 0;
+  } finally {
+    fs.rmSync(setupTmpDir, { recursive: true, force: true });
   }
-  process.stdout.write("PixelGUI runtime is ready.\n");
-  return 0;
 }
 
 function resolveAppExecutable(appPath: string): string {
@@ -249,18 +270,115 @@ function resolveElectronBinary(pixelPkgDir: string): string {
   return bin;
 }
 
-function resolvePixelAppEntry(): string {
-  const candidates = [
-    path.join(path.dirname(process.execPath), "pixel-app.js"),
-    path.resolve(import.meta.dir, "../dist/pixel-app.js"),
-    path.resolve(process.cwd(), "dist/pixel-app.js"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
+export function resolvePixelAppEntry(): string {
+  const dirs = new Set<string>([path.dirname(process.execPath)]);
+  try {
+    dirs.add(path.dirname(fs.realpathSync(process.execPath)));
+  } catch {
+    // Ignore realpath failures
   }
+  dirs.add(path.resolve(import.meta.dir, "../dist"));
+  dirs.add(path.resolve(process.cwd(), "dist"));
+
+  for (const dir of dirs) {
+    for (const file of ["pixel-app.cjs", "pixel-app.js"]) {
+      const candidate = path.join(dir, file);
+      if (fs.existsSync(candidate)) return candidate;
+    }
+  }
+
+  if (GENERATED_PIXEL_APP_CJS.length > 0) {
+    const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+    const cacheDir = path.join(cacheHome, "rex-chat");
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const hash = crypto.createHash("sha256").update(GENERATED_PIXEL_APP_CJS).digest("hex").slice(0, 16);
+    const materialized = path.join(cacheDir, `pixel-app-${hash}.cjs`);
+    if (!fs.existsSync(materialized)) {
+      const tempPath = `${materialized}.${process.pid}.tmp`;
+      fs.writeFileSync(tempPath, GENERATED_PIXEL_APP_CJS, "utf8");
+      fs.renameSync(tempPath, materialized);
+    }
+    return materialized;
+  }
+
   throw new Error(
-    "Could not find dist/pixel-app.js. Run `bun run build` in packages/rat-chat first.",
+    "Could not find dist/pixel-app.cjs. Run `bun run build` in packages/rat-chat first.",
   );
+}
+
+async function spawnDetachedOwner(
+  owner: OwnerClient,
+  ownerBin: string,
+  ownerArgs: string[],
+): Promise<void> {
+  fs.mkdirSync(owner.stateDir, { recursive: true, mode: 0o700 });
+  const stderrLogPath = path.join(owner.stateDir, "owner.stderr.log");
+  const stderrFd = fs.openSync(stderrLogPath, "w+", 0o600);
+
+  let child: ChildProcess;
+  try {
+    child = spawn(ownerBin, [owner.stateDir, ...ownerArgs], {
+      stdio: ["ignore", "ignore", stderrFd],
+      detached: true,
+      env: {
+        ...process.env,
+        PATH: buildAugmentedPath(),
+      },
+    });
+  } catch (err) {
+    fs.closeSync(stderrFd);
+    throw err;
+  }
+
+  let spawnError: Error | null = null;
+  let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+  child.once("error", (err) => {
+    spawnError = err;
+  });
+  child.once("exit", (code, signal) => {
+    exitInfo = { code, signal };
+  });
+
+  const readStderrDetail = (): string => {
+    try {
+      return fs.readFileSync(stderrLogPath, "utf8").trim();
+    } catch {
+      return "";
+    }
+  };
+
+  try {
+    const deadline = Date.now() + 10_000;
+    while (Date.now() < deadline) {
+      if (spawnError) {
+        throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
+      }
+      const currentExit = exitInfo as { code: number | null; signal: NodeJS.Signals | null } | null;
+      if (currentExit) {
+        const detail = readStderrDetail();
+        const status =
+          currentExit.signal !== null ? `signal ${currentExit.signal}` : `exit code ${currentExit.code ?? 1}`;
+        throw new Error(
+          `${ownerBin} exited (${status}) before creating ${owner.socketPath}${detail ? `: ${detail}` : ""}`,
+        );
+      }
+      try {
+        await owner.discover();
+        child.unref();
+        return;
+      } catch {
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+
+    child.kill("SIGTERM");
+    const detail = readStderrDetail();
+    throw new Error(
+      `Timed out waiting for ${ownerBin} at ${owner.socketPath}${detail ? `: ${detail}` : "."}`,
+    );
+  } finally {
+    fs.closeSync(stderrFd);
+  }
 }
 
 async function ensureOwnerReady(
@@ -268,10 +386,10 @@ async function ensureOwnerReady(
   ownerBin: string,
   agentArgs: string[],
   sessionId?: string,
-): Promise<ChildProcess | null> {
+): Promise<void> {
   try {
     await owner.discover();
-    return null;
+    return;
   } catch {
     const canResume =
       fs.existsSync(path.join(owner.stateDir, "launch.json")) &&
@@ -281,65 +399,35 @@ async function ensureOwnerReady(
         `No running rat-rex-owner at ${owner.socketPath}. Pass "-- <agent> ..." to start one.`,
       );
     }
+    const ownerArgs = canResume
+      ? ["resume"]
+      : sessionId
+        ? ["attach", sessionId, ...agentArgs]
+        : ["create", ...agentArgs];
+    await spawnDetachedOwner(owner, ownerBin, ownerArgs);
   }
+}
 
-  fs.mkdirSync(path.dirname(owner.stateDir), { recursive: true });
-  const canResume =
-    fs.existsSync(path.join(owner.stateDir, "launch.json")) &&
-    fs.existsSync(path.join(owner.stateDir, "journal"));
-  const ownerArgs = canResume
-    ? [owner.stateDir, "resume"]
-    : sessionId
-      ? [owner.stateDir, "attach", sessionId, ...agentArgs]
-      : [owner.stateDir, "create", ...agentArgs];
-  const child = spawn(ownerBin, ownerArgs, {
-    stdio: ["ignore", "ignore", "pipe"],
-    detached: false,
-    env: {
-      ...process.env,
-      PATH: buildAugmentedPath(),
-    },
-  });
-
-  let spawnError: Error | null = null;
-  let exitedInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
-  let stderrTail = "";
-  child.stderr?.on("data", (chunk: Buffer | string) => {
-    stderrTail += typeof chunk === "string" ? chunk : chunk.toString("utf8");
-    if (stderrTail.length > 4096) {
-      stderrTail = stderrTail.slice(-4096);
-    }
-  });
-  child.once("error", (err) => {
-    spawnError = err;
-  });
-  child.once("exit", (code, signal) => {
-    exitedInfo = { code, signal };
-  });
-
-  const deadline = Date.now() + 25_000;
-  while (Date.now() < deadline) {
-    if (spawnError) {
-      throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
-    }
-    if (exitedInfo) {
-      const info = exitedInfo as { code: number | null; signal: NodeJS.Signals | null };
-      const detail = stderrTail.trim() ? `: ${stderrTail.trim()}` : "";
-      throw new Error(
-        `${ownerBin} exited early (code=${info.code ?? "null"}, signal=${info.signal ?? "null"})${detail}`,
-      );
-    }
+async function ensureOwnerOpenOrResume(
+  owner: OwnerClient,
+  ownerBin: string,
+  forceResume = false,
+): Promise<void> {
+  if (!forceResume) {
     try {
       await owner.discover();
-      return child;
-    } catch {
-      await new Promise((r) => setTimeout(r, 100));
+      return;
+    } catch (err) {
+      const launchPath = path.join(owner.stateDir, "launch.json");
+      if (!fs.existsSync(launchPath)) {
+        throw err;
+      }
     }
+  } else if (!fs.existsSync(path.join(owner.stateDir, "launch.json"))) {
+    throw new Error(`No saved session (launch.json) found at ${owner.stateDir}.`);
   }
 
-  child.kill("SIGTERM");
-  const tail = stderrTail.trim() ? ` (${stderrTail.trim()})` : "";
-  throw new Error(`Timed out waiting for ${ownerBin} at ${owner.socketPath}${tail}.`);
+  await spawnDetachedOwner(owner, ownerBin, ["resume"]);
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -496,21 +584,19 @@ async function main(): Promise<number> {
 
   const stateDir = parsed.stateDir!;
   const owner = new OwnerClient(stateDir);
-  let ownerChild: ChildProcess | null = null;
 
   if (parsed.command === "new") {
-    ownerChild = await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs, parsed.sessionId);
+    await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs, parsed.sessionId);
+  } else if (parsed.command === "resume") {
+    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, true);
   } else {
-    await owner.discover();
+    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, false);
   }
 
   const bridge = await startBridgeServer({ owner, port: parsed.port });
 
   const shutdown = () => {
     bridge.stop(true);
-    if (ownerChild && !ownerChild.killed) {
-      ownerChild.kill("SIGTERM");
-    }
   };
 
   process.on("SIGINT", () => {
@@ -523,8 +609,12 @@ async function main(): Promise<number> {
   });
 
   if (parsed.command === "serve") {
+    const serveUrl =
+      parsed.theme && parsed.theme !== "auto"
+        ? `${bridge.url}&themePreset=${encodeURIComponent(parsed.theme)}`
+        : bridge.url;
     process.stdout.write(
-      JSON.stringify({ url: bridge.url, token: bridge.token, port: bridge.port }) + "\n",
+      JSON.stringify({ url: serveUrl, token: bridge.token, port: bridge.port }) + "\n",
     );
     await new Promise(() => {
       // Keep running until SIGINT / SIGTERM

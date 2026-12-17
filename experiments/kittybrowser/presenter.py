@@ -50,11 +50,13 @@ def local_location(location):
 
 def current_block():
     endpoint, block = os.environ.get("REX_SERVER", ""), os.environ.get("REX_BLOCK", "")
-    if not endpoint.startswith("unix://") or not block.startswith("block:"):
+    if not block.startswith("block:") or (endpoint and not endpoint.startswith("unix://")):
         raise ValueError("Run from a local Rex block in the owner's session.")
-    location = json.loads(output([
-        "rex", "--autostart=false", "--timeout", "3s", "-S", endpoint, "whoami", "--json",
-    ], timeout=4))
+    cmd = ["rex", "--autostart=false", "--timeout", "3s"]
+    if endpoint:
+        cmd.extend(["-S", endpoint])
+    cmd.extend(["whoami", "--json"])
+    location = json.loads(output(cmd, timeout=4))
     if not local_location(location) or location["block_id"] != block:
         raise ValueError("Rex did not confirm the current block.")
     return location

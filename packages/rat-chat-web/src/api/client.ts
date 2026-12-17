@@ -17,10 +17,13 @@ export class RatApiError extends Error {
   }
 }
 
+const SESSION_TOKEN_KEY = "rat_panel_token";
+
 export interface AuthTokenOptions {
   search?: string;
   cookie?: string;
   metaToken?: string | null;
+  sessionToken?: string | null;
   replaceState?: (url: string) => void;
 }
 
@@ -33,6 +36,13 @@ export function resolveAuthToken(options?: AuthTokenOptions): string | null {
     const params = new URLSearchParams(search);
     const urlToken = params.get("token");
     if (urlToken) {
+      if (hasWindow) {
+        try {
+          window.sessionStorage?.setItem(SESSION_TOKEN_KEY, urlToken);
+        } catch {
+          // Ignore storage failures in restricted contexts
+        }
+      }
       if (options?.replaceState) {
         options.replaceState("/");
       } else if (hasWindow && window.history?.replaceState) {
@@ -63,6 +73,18 @@ export function resolveAuthToken(options?: AuthTokenOptions): string | null {
     }
   }
 
+  if (options?.sessionToken !== undefined) {
+    return options.sessionToken || null;
+  }
+  if (hasWindow) {
+    try {
+      const stored = window.sessionStorage?.getItem(SESSION_TOKEN_KEY);
+      if (stored) return stored;
+    } catch {
+      // Ignore storage failures in restricted contexts
+    }
+  }
+
   return null;
 }
 
@@ -83,6 +105,7 @@ export interface RatChatClient {
   send(payload: SendRequest): Promise<ChatState>;
   respondPermission(payload: PermissionRequest): Promise<ChatState>;
   stop(payload: StopRequest): Promise<ChatState>;
+  focusTerminal(): Promise<void>;
   readonly isMock: boolean;
 }
 
@@ -180,6 +203,12 @@ export function createRatChatClient(options?: {
       return request<ChatState>("/api/stop", {
         method: "POST",
         body: JSON.stringify(payload),
+      });
+    },
+    async focusTerminal() {
+      await request<{ ok: boolean }>("/api/focus", {
+        method: "POST",
+        body: JSON.stringify({}),
       });
     },
   };
@@ -384,5 +413,6 @@ function createMockClient(): RatChatClient {
       emit();
       return structuredClone(state);
     },
+    async focusTerminal() {},
   };
 }

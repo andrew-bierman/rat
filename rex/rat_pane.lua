@@ -170,7 +170,7 @@ return function(options)
     if bin then
       return bin
     end
-    error("rex-chat/rat-chat binary not found; set options.bin or install rex-chat on PATH or .amber/bin", 0)
+    error("rex-chat/rat-chat binary not found; run scripts/install-local.sh, install rex-chat on PATH or .amber/bin, or set options.bin", 0)
   end
 
   local custom_agents = {}
@@ -505,17 +505,32 @@ return function(options)
     end
 
     local agent_cmd = (type(args.agent) == "table" and #args.agent > 0) and args.agent or options.agent
+    if action == "new" and (type(agent_cmd) ~= "table" or #agent_cmd == 0) and not file_exists(args.state .. "/sock") then
+      for _, preset in ipairs(BUILTIN_AGENTS) do
+        local resolved = resolve_agent_command(preset.key)
+        if resolved and #resolved > 0 then
+          agent_cmd = resolved
+          break
+        end
+      end
+      if type(agent_cmd) ~= "table" or #agent_cmd == 0 then
+        error("No ACP agent found for rex_chat_new; install opencode, claude, codex, or agy, or pass opts.agent", 0)
+      end
+    end
     local command = { bin, action, args.state }
-    if action == "new" then
+    if action == "new" or action == "open" then
       local owner_bin = nil
       if type(options.owner) == "string" and options.owner ~= "" then
-        owner_bin = expand_home(options.owner)
+        local expanded_owner = expand_home(options.owner)
+        owner_bin = find_binary(expanded_owner) or expanded_owner
       else
         owner_bin = find_binary("rat-rex-owner")
       end
       if owner_bin then
         command[#command + 1] = "--owner"
         command[#command + 1] = owner_bin
+      elseif action == "new" or not file_exists(args.state .. "/sock") then
+        error("rat-rex-owner binary not found; run scripts/install-local.sh, install rat-rex-owner on PATH or .amber/bin, or set options.owner", 0)
       end
     end
     if options.transparent == true then

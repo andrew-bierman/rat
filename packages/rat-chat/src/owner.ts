@@ -8,6 +8,8 @@ export const DEFAULT_TIMEOUT_MS = 5_000;
 export const SUBMIT_TIMEOUT_MS = 130_000;
 
 export interface RexLocation {
+  endpoint?: string;
+  host_id?: string;
   host?: string;
   session_id?: string;
   block_id?: string;

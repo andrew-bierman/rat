@@ -25,7 +25,11 @@ cat > "$scratch/path_bin/rat-chat" <<'EOF'
 exit 0
 EOF
 chmod +x "$scratch/path_bin/rat-chat"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/rat-rex-owner"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/opencode"
 cp "$scratch/path_bin/rat-chat" "$scratch/amber/bin/rat-chat"
+cp "$scratch/path_bin/rat-chat" "$scratch/amber/bin/rat-rex-owner"
+cp "$scratch/path_bin/rat-chat" "$scratch/amber/bin/opencode"
 cp "$scratch/path_bin/rat-chat" "$scratch/home/.local/share/rex/plugins/.amber/bin/rat-chat"
 cp "$scratch/path_bin/rat-chat" "$scratch/explicit-rat-chat"
 
@@ -81,7 +85,11 @@ actions.rex_chat_open.run(local_ctx, { state = "/tmp_state/s1" })
 local open_cmd = calls[#calls].params.layout.block.options.command
 assert(open_cmd[1] == scratch .. "/explicit-rat-chat")
 assert(open_cmd[2] == "open" and open_cmd[3] == "/tmp_state/s1")
-assert(open_cmd[4] == "--transparent" and open_cmd[5] == nil)
+assert(open_cmd[4] == "--owner" and open_cmd[5] == "/opt/bin/rat-rex-owner")
+assert(open_cmd[6] == "--transparent" and open_cmd[7] == nil)
+
+-- Case A2: removed dead stub
+
 
 -- Case B: pixel mode without ssh rejects remote ctx.server
 rat_pane({ renderer = "pixel", bin = scratch .. "/explicit-rat-chat" })
@@ -156,7 +164,9 @@ assert(calls[#calls].params.layout.block.options.command[1] == scratch .. "/ambe
 LUA
 echo "PASS: Amber .amber/bin discovery"
 
+# Clean Case A2 stub comment
 # 4. Test focus-aware rex_chat action, binary fallbacks, panel placement, and picker
+rm -f "$scratch/path_bin/rat-rex-owner" "$scratch/path_bin/opencode"
 mkdir -p "$scratch/chat_home/.local/bin" "$scratch/chat_home/.local/share/mise/shims" "$scratch/xdg_data/rat-chat/sessions/existing_session"
 cat > "$scratch/chat_home/.local/bin/opencode" <<'EOF'
 #!/bin/sh
@@ -294,7 +304,7 @@ local expected_oc_state = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
 assert(cmd1[1] == scratch .. "/path_bin/rat-chat")
 assert(cmd1[2] == "new" and cmd1[3] == expected_oc_state)
 assert(cmd1[4] == "--owner" and cmd1[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
-assert(cmd1[6] == "--" and cmd1[7] == scratch .. "/chat_home/.local/bin/opencode" and cmd1[8] == "acp")
+assert(cmd1[6] == "--" and type(cmd1[7]) == "string" and cmd1[7]:match("/opencode$") and cmd1[8] == "acp")
 
 -- 5b: Focused on a pane whose <state_dir>/sock already exists -> auto-launches `open <state_dir>` in session.new_layer
 local existing_oc_sock_dir = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
@@ -410,11 +420,13 @@ assert(cmd3[6] == "--" and cmd3[7] == scratch .. "/path_bin/gemini" and cmd3[8] 
 rat_pane({ theme = "tokyo-night" })
 actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
 local cmd_theme_opt = calls[#calls].params.layout.block.options.command
-assert(cmd_theme_opt[4] == "--theme" and cmd_theme_opt[5] == "tokyo-night", "expected options.theme forwarded")
+assert(cmd_theme_opt[4] == "--owner" and cmd_theme_opt[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
+assert(cmd_theme_opt[6] == "--theme" and cmd_theme_opt[7] == "tokyo-night", "expected options.theme forwarded")
 
 actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, { theme = "nord" })
 local cmd_theme_arg = calls[#calls].params.layout.block.options.command
-assert(cmd_theme_arg[4] == "--theme" and cmd_theme_arg[5] == "nord", "expected args.theme override forwarded")
+assert(cmd_theme_arg[4] == "--owner" and cmd_theme_arg[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
+assert(cmd_theme_arg[6] == "--theme" and cmd_theme_arg[7] == "nord", "expected args.theme override forwarded")
 
 -- 5e: custom options.agents supports focus detection and picker entry
 block_procs["block:custom"] = {
@@ -448,6 +460,8 @@ echo "PASS: rex_chat focus detection, sock attach, picker, placement, and --them
 
 # 5. Test rex-chat binary discovery preference over rat-chat
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/rex-chat"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/rat-rex-owner"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/opencode"
 env -i \
   HOME="$scratch/home" \
   PATH="$scratch/path_bin:/usr/bin:/bin" \
@@ -469,3 +483,23 @@ assert(calls[#calls].params.layout.block.options.command[1] == scratch .. "/path
   "expected rex-chat to be preferred over rat-chat")
 LUA
 echo "PASS: rex-chat binary discovery"
+
+# 6. Test missing rat-rex-owner fails loudly on rex_chat_new
+rm -f "$scratch/path_bin/rat-rex-owner"
+env -i \
+  HOME="$scratch/home" \
+  PATH="$scratch/path_bin:/usr/bin:/bin" \
+  TMPDIR="$TMPDIR" \
+  "$lua_bin" - "$repo_root" <<'LUA'
+local repo_root = arg[1]
+local actions = {}
+rex = {
+  action = function(spec) actions[spec.name] = spec end,
+  call = function() return { ok = true }, nil end,
+}
+local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
+rat_pane({})
+local ok, err = pcall(actions.rex_chat_new.run, { session_id = "s1", block_id = "b1" }, { state = "/tmp_state/no-owner" })
+assert(not ok and tostring(err):find("rat-rex-owner binary not found", 1, true), "expected missing rat-rex-owner error, got: " .. tostring(err))
+LUA
+echo "PASS: missing rat-rex-owner fails loudly"

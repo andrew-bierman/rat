@@ -45,12 +45,25 @@ struct Location {
 
 impl Location {
     fn current() -> Result<Self> {
-        let server = env::var("REX_SERVER")?;
         let block = env::var("REX_BLOCK")?;
-        if !server.starts_with("unix://") || !block.starts_with("block:") {
+        if !block.starts_with("block:") {
             return Err("Rat owner requires a local Rex block".into());
         }
-        let output = rex(&server)
+        let server = env::var("REX_SERVER").ok().filter(|s| !s.is_empty());
+        let mut command = match server.as_deref() {
+            Some(endpoint) => {
+                if !endpoint.starts_with("unix://") {
+                    return Err("Rat owner requires a local Rex block".into());
+                }
+                rex(endpoint)
+            }
+            None => {
+                let mut cmd = Command::new("rex");
+                cmd.args(["--autostart=false", "--timeout", "3s"]);
+                cmd
+            }
+        };
+        let output = command
             .env("REX_BLOCK", &block)
             .args(["whoami", "--json"])
             .output()?;
