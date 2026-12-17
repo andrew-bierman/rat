@@ -173,3 +173,130 @@ assert(cmd[3] == "--config" and cmd[4] == "/opt/rat/pane.json")
 assert(cmd[5] == "open" and cmd[6] == "/tmp_state/legacy")
 LUA
 echo "PASS: legacy python/launcher/config fallback"
+
+# 5. Test focus-aware rat_chat action, binary fallbacks, panel placement, and picker
+mkdir -p "$scratch/chat_home/.local/bin" "$scratch/xdg_data/rat-chat/sessions/existing_session"
+cat > "$scratch/chat_home/.local/bin/opencode" <<'EOF'
+#!/bin/sh
+exit 0
+EOF
+chmod +x "$scratch/chat_home/.local/bin/opencode"
+cp "$scratch/path_bin/rat-chat" "$scratch/chat_home/.local/bin/rat-rex-owner"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/gemini"
+: > "$scratch/xdg_data/rat-chat/sessions/existing_session/sock"
+
+env -i \
+  HOME="$scratch/chat_home" \
+  XDG_DATA_HOME="$scratch/xdg_data" \
+  PATH="$scratch/path_bin:/usr/bin:/bin" \
+  TMPDIR="$TMPDIR" \
+  "$lua_bin" - "$repo_root" "$scratch" <<'LUA'
+local repo_root, scratch = arg[1], arg[2]
+local actions, calls = {}, {}
+local block_procs = {
+  ["block:oc"] = {
+    foreground = { name = "opencode", argv0 = "/opt/bin/opencode" },
+    cwd = "/Users/test/repo-a",
+  },
+  ["block:shell"] = {
+    foreground = { name = "zsh", argv0 = "-zsh" },
+    cwd = "/Users/test/repo-b",
+  },
+  ["block:gem"] = {
+    child = { name = "gemini", argv0 = "gemini" },
+    cwd = "/Users/test/repo-c",
+  },
+}
+local view_tree = {
+  layout = {
+    first = { block = { id = "block:shell", flavor = "com.superlogical.terminal.shell" } },
+    second = { block = { id = "block:gem", flavor = "com.superlogical.terminal.shell" } },
+  },
+}
+local pick_requests = {}
+local next_pick = nil
+
+rex = {
+  action = function(spec) actions[spec.name] = spec end,
+  call = function(method, params)
+    calls[#calls + 1] = { method = method, params = params }
+    if method == "session.view" then
+      return view_tree, nil
+    end
+    return { ok = true }, nil
+  end,
+  block = {
+    call = function(flavor, method, params)
+      assert(flavor == "com.superlogical.terminal" and method == "process")
+      return block_procs[params.block_id], nil
+    end,
+  },
+  exec = function(argv, opts)
+    if argv[1] == "ls" then
+      return { stdout = "existing_session\n", status = 0 }, nil
+    end
+    return { stdout = "", status = 0 }, nil
+  end,
+  ui = {
+    pick = function(spec)
+      pick_requests[#pick_requests + 1] = spec
+      return next_pick
+    end,
+  },
+}
+
+local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
+rat_pane({})
+assert(actions.rat_chat and actions.rat_chat.title == "Rat: Open Chat (Focused Pane or Pick)")
+
+-- 5a: Focused on an opencode pane -> auto-launches `new` in session.new_layer with opencode acp, --owner, cwd, and deterministic state dir
+actions.rat_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
+local c1 = calls[#calls]
+assert(c1.method == "session.new_layer", "expected session.new_layer, got " .. tostring(c1.method))
+assert(c1.params.bounds[1] == 0.1 and c1.params.bounds[4] == 0.88)
+assert(c1.params.layout.block.options.cwd == "/Users/test/repo-a")
+local cmd1 = c1.params.layout.block.options.command
+local expected_oc_state = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
+assert(cmd1[1] == scratch .. "/path_bin/rat-chat")
+assert(cmd1[2] == "new" and cmd1[3] == expected_oc_state)
+assert(cmd1[4] == "--owner" and cmd1[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
+assert(cmd1[6] == "--" and cmd1[7] == scratch .. "/chat_home/.local/bin/opencode" and cmd1[8] == "acp")
+
+-- 5b: Focused on a pane whose <state_dir>/sock already exists -> auto-launches `open <state_dir>` in session.new_layer
+local existing_oc_sock_dir = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
+os.execute("mkdir -p '" .. existing_oc_sock_dir .. "' && : > '" .. existing_oc_sock_dir .. "/sock'")
+actions.rat_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
+local c2 = calls[#calls]
+assert(c2.method == "session.new_layer")
+local cmd2 = c2.params.layout.block.options.command
+assert(cmd2[2] == "open" and cmd2[3] == existing_oc_sock_dir)
+
+-- 5c: Focused on a plain shell -> calls rex.ui.pick with existing sessions + running agent panes + new agent options
+next_pick = nil
+local cancel_res = actions.rat_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+assert(cancel_res == nil, "cancel should return nil cleanly")
+assert(#pick_requests == 1)
+local items = pick_requests[1].items
+local has_attach, has_pane, has_new_oc, has_new_gem = false, false, false, false
+for _, item in ipairs(items) do
+  if item.id == "attach:" .. scratch .. "/xdg_data/rat-chat/sessions/existing_session" then has_attach = true end
+  if item.id == "pane:block:gem" then has_pane = true end
+  if item.id == "new:opencode" then has_new_oc = true end
+  if item.id == "new:gemini" then has_new_gem = true end
+end
+assert(has_attach, "missing attach item in picker")
+assert(has_pane, "missing running agent pane item in picker")
+assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
+assert(has_new_gem, "missing + New Gemini ACP Chat item in picker")
+
+-- Pick the running gemini pane with placement="split"
+next_pick = { id = "pane:block:gem" }
+actions.rat_chat.run({ session_id = "s1", block_id = "block:shell" }, { placement = "split" })
+local c3 = calls[#calls]
+assert(c3.method == "session.new_split", "expected session.new_split when placement=split")
+assert(c3.params.layout.block.options.cwd == "/Users/test/repo-c")
+local cmd3 = c3.params.layout.block.options.command
+assert(cmd3[2] == "new" and cmd3[3] == scratch .. "/xdg_data/rat-chat/sessions/block_gem")
+assert(cmd3[6] == "--" and cmd3[7] == scratch .. "/path_bin/gemini" and cmd3[8] == "--acp")
+LUA
+echo "PASS: rat_chat focus detection, sock attach, picker, and placement"
