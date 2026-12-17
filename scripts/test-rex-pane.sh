@@ -78,15 +78,17 @@ local cmd = calls[#calls].params.layout.block.options.command
 assert(cmd[1] == scratch .. "/explicit-rat-chat", "expected explicit bin")
 assert(cmd[2] == "new" and cmd[3] == "/tmp_state/s1")
 assert(cmd[4] == "--owner" and cmd[5] == "/opt/bin/rat-rex-owner")
-assert(cmd[6] == "--transparent")
-assert(cmd[7] == "--" and cmd[8] == "/opt/bin/opencode" and cmd[9] == "acp")
+assert(cmd[6] == "--origin-block" and cmd[7] == "b1")
+assert(cmd[8] == "--transparent")
+assert(cmd[9] == "--" and cmd[10] == "/opt/bin/opencode" and cmd[11] == "acp")
 
 actions.rex_chat_open.run(local_ctx, { state = "/tmp_state/s1" })
 local open_cmd = calls[#calls].params.layout.block.options.command
 assert(open_cmd[1] == scratch .. "/explicit-rat-chat")
 assert(open_cmd[2] == "open" and open_cmd[3] == "/tmp_state/s1")
 assert(open_cmd[4] == "--owner" and open_cmd[5] == "/opt/bin/rat-rex-owner")
-assert(open_cmd[6] == "--transparent" and open_cmd[7] == nil)
+assert(open_cmd[6] == "--origin-block" and open_cmd[7] == "b1")
+assert(open_cmd[8] == "--transparent" and open_cmd[9] == nil)
 
 -- Case A2: removed dead stub
 
@@ -311,7 +313,8 @@ local expected_oc_state = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
 assert(cmd1[1] == scratch .. "/path_bin/rat-chat")
 assert(cmd1[2] == "new" and cmd1[3] == expected_oc_state)
 assert(cmd1[4] == "--owner" and cmd1[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
-assert(cmd1[6] == "--" and type(cmd1[7]) == "string" and cmd1[7]:match("/opencode$") and cmd1[8] == "acp")
+assert(cmd1[6] == "--origin-block" and cmd1[7] == "block:oc")
+assert(cmd1[8] == "--" and type(cmd1[9]) == "string" and cmd1[9]:match("/opencode$") and cmd1[10] == "acp")
 
 -- 5b: Focused on a pane whose <state_dir>/sock already exists -> auto-launches `open <state_dir>` in session.new_layer
 local existing_oc_sock_dir = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
@@ -394,9 +397,10 @@ assert(not has_uninstalled, "uninstalled built-in presets should not appear in p
 next_pick = { id = "atuin:01a284d6ecb6755db9c88174d6333ead" }
 actions.rex_chat_atuin.run({ session_id = "s1", block_id = "block:shell" }, {})
 local c_atuin = calls[#calls].params.layout.block.options.command
-assert(c_atuin[6] == "--session-id" and c_atuin[7] == "ses_d7b29134effeC3iSNv0zxOEkbk",
+assert(c_atuin[6] == "--origin-block" and c_atuin[7] == "block:shell")
+assert(c_atuin[8] == "--session-id" and c_atuin[9] == "ses_d7b29134effeC3iSNv0zxOEkbk",
   "expected --session-id forwarded when picking Atuin thread via rex_chat_atuin")
-assert(c_atuin[8] == "--" and type(c_atuin[9]) == "string" and c_atuin[9]:match("/opencode$") and c_atuin[10] == "acp",
+assert(c_atuin[10] == "--" and type(c_atuin[11]) == "string" and c_atuin[11]:match("/opencode$") and c_atuin[12] == "acp",
   "expected opencode acp command after --session-id")
 
 -- Opt-in atuin_threads = true surfaces Atuin threads in rex_chat
@@ -417,14 +421,14 @@ rat_pane({})
 next_pick = { id = "new:agy" }
 actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
 local c_agy = calls[#calls].params.layout.block.options.command
-assert(c_agy[6] == "--" and c_agy[7] == scratch .. "/chat_home/.local/share/mise/shims/agy" and c_agy[8] == "acp",
+assert(c_agy[8] == "--" and c_agy[9] == scratch .. "/chat_home/.local/share/mise/shims/agy" and c_agy[10] == "acp",
   "expected mise shim agy acp command")
 
 -- Pick + New Copilot ACP Chat -> launches copilot --acp
 next_pick = { id = "new:copilot" }
 actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
 local c_copilot = calls[#calls].params.layout.block.options.command
-assert(c_copilot[6] == "--" and c_copilot[7] == scratch .. "/path_bin/copilot" and c_copilot[8] == "--acp",
+assert(c_copilot[8] == "--" and c_copilot[9] == scratch .. "/path_bin/copilot" and c_copilot[10] == "--acp",
   "expected copilot --acp command")
 
 -- Pick the running gemini pane with placement="split"
@@ -435,19 +439,22 @@ assert(c3.method == "session.new_split", "expected session.new_split when placem
 assert(c3.params.layout.block.options.cwd == "/Users/test/repo-c")
 local cmd3 = c3.params.layout.block.options.command
 assert(cmd3[2] == "new" and cmd3[3] == scratch .. "/xdg_data/rat-chat/sessions/block_gem")
-assert(cmd3[6] == "--" and cmd3[7] == scratch .. "/path_bin/gemini" and cmd3[8] == "--acp")
+assert(cmd3[6] == "--origin-block" and cmd3[7] == "block:gem", "expected pane origin_block forwarded")
+assert(cmd3[8] == "--" and cmd3[9] == scratch .. "/path_bin/gemini" and cmd3[10] == "--acp")
 
 -- 5d: --theme forwarding via options.theme and args.theme override
 rat_pane({ theme = "tokyo-night" })
 actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
 local cmd_theme_opt = calls[#calls].params.layout.block.options.command
 assert(cmd_theme_opt[4] == "--owner" and cmd_theme_opt[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
-assert(cmd_theme_opt[6] == "--theme" and cmd_theme_opt[7] == "tokyo-night", "expected options.theme forwarded")
+assert(cmd_theme_opt[6] == "--origin-block" and cmd_theme_opt[7] == "block:oc")
+assert(cmd_theme_opt[8] == "--theme" and cmd_theme_opt[9] == "tokyo-night", "expected options.theme forwarded")
 
 actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, { theme = "nord" })
 local cmd_theme_arg = calls[#calls].params.layout.block.options.command
 assert(cmd_theme_arg[4] == "--owner" and cmd_theme_arg[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
-assert(cmd_theme_arg[6] == "--theme" and cmd_theme_arg[7] == "nord", "expected args.theme override forwarded")
+assert(cmd_theme_arg[6] == "--origin-block" and cmd_theme_arg[7] == "block:oc")
+assert(cmd_theme_arg[8] == "--theme" and cmd_theme_arg[9] == "nord", "expected args.theme override forwarded")
 
 -- 5e: custom options.agents supports focus detection and picker entry
 block_procs["block:custom"] = {
@@ -462,7 +469,7 @@ rat_pane({
 actions.rex_chat.run({ session_id = "s1", block_id = "block:custom" }, {})
 local cmd_custom_focus = calls[#calls].params.layout.block.options.command
 assert(cmd_custom_focus[2] == "new")
-assert(cmd_custom_focus[6] == "--" and cmd_custom_focus[7] == scratch .. "/path_bin/my-acp-bin" and cmd_custom_focus[8] == "--serve",
+assert(cmd_custom_focus[8] == "--" and cmd_custom_focus[9] == scratch .. "/path_bin/my-acp-bin" and cmd_custom_focus[10] == "--serve",
   "expected custom options.agents focus-detect command")
 
 pick_requests = {}

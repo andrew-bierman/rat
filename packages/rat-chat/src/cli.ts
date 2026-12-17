@@ -13,9 +13,9 @@ const VERSION = "0.1.0";
 const HELP_TEXT = `rat-chat v${VERSION}
 
 Usage:
-  rat-chat new <state-dir> [--owner <bin>] [--session-id <id>] [--transparent] [--theme <name>] [-- <agent> ...]
-  rat-chat open <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
-  rat-chat resume <state-dir> [--owner <bin>] [--transparent] [--theme <name>]
+  rat-chat new <state-dir> [--owner <bin>] [--session-id <id>] [--origin-block <id>] [--transparent] [--theme <name>] [-- <agent> ...]
+  rat-chat open <state-dir> [--owner <bin>] [--origin-block <id>] [--transparent] [--theme <name>]
+  rat-chat resume <state-dir> [--owner <bin>] [--origin-block <id>] [--transparent] [--theme <name>]
   rat-chat serve <state-dir> [--owner <bin>] [--port <n>] [--theme <name>]
   rat-chat setup
   rat-chat --help | --version
@@ -30,6 +30,7 @@ Commands:
 Options:
   --owner <bin>       Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
   --session-id <id>   Attach to an existing ACP session ID (via session/resume or session/load)
+  --origin-block <id> Rex block ID to bind the owner journal to (sets RAT_ORIGIN_BLOCK)
   --transparent       Enable transparent PixelGUI WebView window
   --theme <name>   Theme preset name (default: RAT_THEME or "auto")
   --port <n>       Port for "serve" mode (default: 0 / ephemeral)
@@ -42,6 +43,7 @@ interface ParsedArgs {
   stateDir?: string;
   ownerBin: string;
   sessionId?: string;
+  originBlock?: string;
   transparent: boolean;
   theme?: string;
   port: number;
@@ -71,6 +73,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   let stateDir: string | undefined;
   let ownerBin = process.env.RAT_REX_OWNER ?? "rat-rex-owner";
   let sessionId: string | undefined;
+  let originBlock = process.env.RAT_ORIGIN_BLOCK || undefined;
   let transparent = false;
   let theme = process.env.RAT_THEME || undefined;
   let port = 0;
@@ -83,6 +86,9 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     } else if (arg === "--session-id") {
       if (i + 1 >= mainArgs.length) throw new Error("--session-id requires a session ID.");
       sessionId = mainArgs[++i];
+    } else if (arg === "--origin-block") {
+      if (i + 1 >= mainArgs.length) throw new Error("--origin-block requires a block ID.");
+      originBlock = mainArgs[++i];
     } else if (arg === "--transparent") {
       transparent = true;
     } else if (arg === "--theme") {
@@ -108,7 +114,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     throw new Error(`Missing <state-dir> for "${cmd}".`);
   }
 
-  return { command: cmd, stateDir, ownerBin, sessionId, transparent, theme, port, agentArgs };
+  return { command: cmd, stateDir, ownerBin, sessionId, originBlock, transparent, theme, port, agentArgs };
 }
 
 function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): string | null {
@@ -310,6 +316,7 @@ async function spawnDetachedOwner(
   owner: OwnerClient,
   ownerBin: string,
   ownerArgs: string[],
+  originBlock?: string,
 ): Promise<void> {
   fs.mkdirSync(owner.stateDir, { recursive: true, mode: 0o700 });
   const stderrLogPath = path.join(owner.stateDir, "owner.stderr.log");
@@ -323,6 +330,7 @@ async function spawnDetachedOwner(
       env: {
         ...process.env,
         PATH: buildAugmentedPath(),
+        ...(originBlock ? { RAT_ORIGIN_BLOCK: originBlock } : {}),
       },
     });
   } catch (err) {
@@ -386,6 +394,7 @@ async function ensureOwnerReady(
   ownerBin: string,
   agentArgs: string[],
   sessionId?: string,
+  originBlock?: string,
 ): Promise<void> {
   try {
     await owner.discover();
@@ -404,7 +413,7 @@ async function ensureOwnerReady(
       : sessionId
         ? ["attach", sessionId, ...agentArgs]
         : ["create", ...agentArgs];
-    await spawnDetachedOwner(owner, ownerBin, ownerArgs);
+    await spawnDetachedOwner(owner, ownerBin, ownerArgs, originBlock);
   }
 }
 
@@ -412,6 +421,7 @@ async function ensureOwnerOpenOrResume(
   owner: OwnerClient,
   ownerBin: string,
   forceResume = false,
+  originBlock?: string,
 ): Promise<void> {
   if (!forceResume) {
     try {
@@ -427,7 +437,7 @@ async function ensureOwnerOpenOrResume(
     throw new Error(`No saved session (launch.json) found at ${owner.stateDir}.`);
   }
 
-  await spawnDetachedOwner(owner, ownerBin, ["resume"]);
+  await spawnDetachedOwner(owner, ownerBin, ["resume"], originBlock);
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -586,11 +596,11 @@ async function main(): Promise<number> {
   const owner = new OwnerClient(stateDir);
 
   if (parsed.command === "new") {
-    await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs, parsed.sessionId);
+    await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs, parsed.sessionId, parsed.originBlock);
   } else if (parsed.command === "resume") {
-    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, true);
+    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, true, parsed.originBlock);
   } else {
-    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, false);
+    await ensureOwnerOpenOrResume(owner, parsed.ownerBin, false, parsed.originBlock);
   }
 
   const bridge = await startBridgeServer({ owner, port: parsed.port });

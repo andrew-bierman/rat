@@ -547,6 +547,13 @@ return function(options)
       elseif action == "new" or not file_exists(args.state .. "/sock") then
         error("rat-rex-owner binary not found; run scripts/install-local.sh, install rat-rex-owner on PATH or .amber/bin, or set options.owner", 0)
       end
+      local origin_block = (type(args.origin_block) == "string" and args.origin_block ~= "")
+        and args.origin_block
+        or ctx.block_id
+      if type(origin_block) == "string" and origin_block ~= "" then
+        command[#command + 1] = "--origin-block"
+        command[#command + 1] = origin_block
+      end
     end
     if options.transparent == true then
       command[#command + 1] = "--transparent"
@@ -707,6 +714,10 @@ return function(options)
       item_actions[id] = {
         action = "open",
         state = s.state_dir,
+        origin_block = (function()
+          local uuid = s.id:match("^block_([%x%-]+)")
+          return uuid and ("block:" .. uuid) or nil
+        end)(),
       }
     end
 
@@ -726,6 +737,7 @@ return function(options)
         state = p_state,
         agent = p.command,
         cwd = p.cwd,
+        origin_block = p.block_id,
       }
     end
 
@@ -735,7 +747,7 @@ return function(options)
         if cmd then
           local id = "new:" .. preset.key
           local state_dir = session_state_dir(ctx.block_id)
-          if file_exists(state_dir .. "/sock") then
+          if file_exists(state_dir .. "/sock") or file_exists(state_dir .. "/journal") then
             state_dir = session_state_dir(ctx.block_id .. "-" .. tostring(os.time()))
           end
           items[#items + 1] = {
@@ -826,6 +838,7 @@ return function(options)
       agent = target.agent,
       cwd = target.cwd,
       session_id = target.session_id,
+      origin_block = target.origin_block,
     }, target.action, true)
   end
 
@@ -866,6 +879,7 @@ return function(options)
       agent = target.agent,
       cwd = target.cwd,
       session_id = target.session_id,
+      origin_block = target.origin_block,
     }, target.action, true)
   end
 

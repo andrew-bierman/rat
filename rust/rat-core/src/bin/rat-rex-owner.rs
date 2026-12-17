@@ -74,13 +74,18 @@ impl Location {
             )
             .into());
         }
-        let location: Self = serde_json::from_slice(&output.stdout)?;
+        let mut location: Self = serde_json::from_slice(&output.stdout)?;
         if !location.endpoint.starts_with("unix://")
             || location.block_id != block
             || !location.session_id.starts_with("session:")
             || location.host_id.is_empty()
         {
             return Err("Rex did not confirm the local owner block".into());
+        }
+        if let Ok(origin_block) = env::var("RAT_ORIGIN_BLOCK") {
+            if origin_block.starts_with("block:") && !origin_block.contains('\0') {
+                location.block_id = origin_block;
+            }
         }
         Ok(location)
     }
