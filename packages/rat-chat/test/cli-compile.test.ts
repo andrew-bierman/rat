@@ -13,7 +13,7 @@ import {
 } from "../src/cli";
 
 const BINARY_PATH = path.resolve(import.meta.dir, "../dist/rat-chat");
-const PIXEL_APP_PATH = path.resolve(import.meta.dir, "../dist/pixel-app.js");
+const PIXEL_APP_PATH = path.resolve(import.meta.dir, "../dist/pixel-app.cjs");
 
 let mockOwner: MockOwnerController | null = null;
 
@@ -187,7 +187,7 @@ describe("compiled dist/rat-chat binary", () => {
     }
   });
 
-  test("dist/pixel-app.js starts when process.versions.electron is present even via require()", async () => {
+  test("dist/pixel-app.cjs starts when process.versions.electron is present even via require()", async () => {
     expect(fs.existsSync(PIXEL_APP_PATH)).toBe(true);
     const built = fs.readFileSync(PIXEL_APP_PATH, "utf8");
     expect(built).toContain("process.versions?.electron");

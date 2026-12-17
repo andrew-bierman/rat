@@ -244,16 +244,23 @@ function resolveElectronBinary(pixelPkgDir: string): string {
 }
 
 function resolvePixelAppEntry(): string {
-  const candidates = [
-    path.join(path.dirname(process.execPath), "pixel-app.js"),
-    path.resolve(import.meta.dir, "../dist/pixel-app.js"),
-    path.resolve(process.cwd(), "dist/pixel-app.js"),
-  ];
-  for (const candidate of candidates) {
-    if (fs.existsSync(candidate)) return candidate;
+  const dirs = new Set<string>([path.dirname(process.execPath)]);
+  try {
+    dirs.add(path.dirname(fs.realpathSync(process.execPath)));
+  } catch {
+    // Ignore realpath failures
+  }
+  dirs.add(path.resolve(import.meta.dir, "../dist"));
+  dirs.add(path.resolve(process.cwd(), "dist"));
+
+  for (const dir of dirs) {
+    for (const file of ["pixel-app.cjs", "pixel-app.js"]) {
+      const candidate = path.join(dir, file);
+      if (fs.existsSync(candidate)) return candidate;
+    }
   }
   throw new Error(
-    "Could not find dist/pixel-app.js. Run `bun run build` in packages/rat-chat first.",
+    "Could not find dist/pixel-app.cjs. Run `bun run build` in packages/rat-chat first.",
   );
 }
 
@@ -275,19 +282,38 @@ async function ensureOwnerReady(
 
   fs.mkdirSync(path.dirname(owner.stateDir), { recursive: true });
   const child = spawn(ownerBin, [owner.stateDir, "create", ...agentArgs], {
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
     detached: false,
   });
 
   let spawnError: Error | null = null;
+  let exitInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+  let stderrOutput = "";
+  child.stderr?.setEncoding("utf8");
+  child.stderr?.on("data", (chunk: string) => {
+    if (stderrOutput.length < 4096) {
+      stderrOutput += chunk;
+    }
+  });
   child.once("error", (err) => {
     spawnError = err;
+  });
+  child.once("exit", (code, signal) => {
+    exitInfo = { code, signal };
   });
 
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
     if (spawnError) {
       throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
+    }
+    if (exitInfo) {
+      const detail = stderrOutput.trim();
+      const status =
+        exitInfo.signal !== null ? `signal ${exitInfo.signal}` : `exit code ${exitInfo.code ?? 1}`;
+      throw new Error(
+        `${ownerBin} exited (${status}) before creating ${owner.socketPath}${detail ? `: ${detail}` : ""}`,
+      );
     }
     try {
       await owner.discover();
@@ -298,7 +324,10 @@ async function ensureOwnerReady(
   }
 
   child.kill("SIGTERM");
-  throw new Error(`Timed out waiting for ${ownerBin} at ${owner.socketPath}.`);
+  const detail = stderrOutput.trim();
+  throw new Error(
+    `Timed out waiting for ${ownerBin} at ${owner.socketPath}${detail ? `: ${detail}` : "."}`,
+  );
 }
 
 function isExecutableFile(filePath: string): boolean {

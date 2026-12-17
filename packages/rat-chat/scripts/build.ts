@@ -67,7 +67,7 @@ async function buildPixelApp(): Promise<void> {
   const result = await Bun.build({
     entrypoints: [path.join(ROOT, "src/pixel-app.tsx")],
     outdir: DIST_DIR,
-    naming: "pixel-app.js",
+    naming: "pixel-app.cjs",
     format: "cjs",
     target: "node",
     external: ["electron", "@zenbu-labs/pixel", "react", "react-dom"],
@@ -76,9 +76,9 @@ async function buildPixelApp(): Promise<void> {
     for (const msg of result.logs) {
       console.error(msg);
     }
-    throw new Error("Failed to build dist/pixel-app.js");
+    throw new Error("Failed to build dist/pixel-app.cjs");
   }
-  console.log("Built dist/pixel-app.js");
+  console.log("Built dist/pixel-app.cjs");
 }
 
 async function buildStandaloneCli(entryRel: string, binName: string): Promise<void> {
