@@ -266,6 +266,8 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
     const headerToken = req.headers.get("x-rat-token");
     const panelHeader = req.headers.get("x-rat-panel");
     const queryToken = allowQueryToken ? url.searchParams.get("token") : null;
+    const cookies = parseCookies(req.headers.get("cookie"));
+    const cookieToken = cookies.rat_panel ?? null;
 
     if (allowQueryToken && queryToken !== null) {
       if (!timingSafeEqualStr(queryToken, token)) {
@@ -274,10 +276,11 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
       return { ok: true };
     }
 
-    if (!headerToken || !timingSafeEqualStr(headerToken, token)) {
+    const tokenCandidate = headerToken ?? cookieToken;
+    if (!tokenCandidate || !timingSafeEqualStr(tokenCandidate, token)) {
       return { ok: false, status: 401, error: "Missing or invalid X-Rat-Token." };
     }
-    if (panelHeader !== "1") {
+    if (!allowQueryToken && panelHeader !== "1") {
       return { ok: false, status: 403, error: "Missing X-Rat-Panel header." };
     }
     return { ok: true };
@@ -684,6 +687,10 @@ export async function startBridgeServer(options: BridgeServerOptions): Promise<B
           "Set-Cookie": `rat_panel=${token}; Path=/; HttpOnly; SameSite=Strict`,
         });
         return new Response(req.method === "HEAD" ? null : (asset.body as BodyInit), { status: 200, headers });
+      }
+
+      if (pathname === "/favicon.ico") {
+        return new Response(null, { status: 204, headers: securityHeaders() });
       }
 
       const asset = resolveAsset(pathname);
