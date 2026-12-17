@@ -92,13 +92,36 @@ local function session_state_dir(block_id)
   return sessions_root_dir() .. "/" .. sanitize_block_id(block_id)
 end
 
-local RECOGNIZED_AGENTS = {
-  opencode = true,
-  gemini = true,
-  claude = true,
-  codex = true,
-  pi = true,
+local BUILTIN_AGENTS = {
+  { key = "claude", title = "+ New Claude ACP Chat", bin = "claude-agent-acp", args = {}, processes = { "claude" } },
+  { key = "codex", title = "+ New Codex ACP Chat", bin = "codex-acp", args = {}, processes = { "codex" } },
+  { key = "pi", title = "+ New Pi ACP Chat", bin = "pi-acp", args = {}, processes = { "pi" } },
+  { key = "opencode", title = "+ New OpenCode ACP Chat", bin = "opencode", args = { "acp" }, processes = { "opencode" } },
+  { key = "copilot", title = "+ New Copilot ACP Chat", bin = "copilot", args = { "--acp" }, processes = { "copilot" } },
+  { key = "kiro", title = "+ New Kiro ACP Chat", bin = "kiro-cli", args = { "acp" }, processes = { "kiro", "kiro-cli" } },
+  { key = "vibe", title = "+ New Mistral Vibe ACP Chat", bin = "vibe-acp", args = {}, processes = { "vibe", "mistral-vibe" } },
+  { key = "cursor", title = "+ New Cursor ACP Chat", bin = "cursor-agent", args = { "acp" }, processes = { "cursor-agent" } },
+  { key = "qwen", title = "+ New Qwen ACP Chat", bin = "qwen", args = { "--acp" }, processes = { "qwen" } },
+  { key = "gemini", title = "+ New Gemini ACP Chat", bin = "gemini", args = { "--acp" }, processes = { "gemini" }, show_in_new = false },
 }
+
+local BUILTIN_BY_KEY = {}
+for _, spec in ipairs(BUILTIN_AGENTS) do
+  BUILTIN_BY_KEY[spec.key] = spec
+end
+
+local function copy_command_with_resolved_bin(cmd)
+  if type(cmd) ~= "table" or #cmd == 0 then return nil end
+  local resolved = find_binary(cmd[1])
+  if not resolved then
+    return nil
+  end
+  local out = { resolved }
+  for i = 2, #cmd do
+    out[#out + 1] = cmd[i]
+  end
+  return out
+end
 
 return function(options)
   options = options or {}
@@ -125,6 +148,8 @@ return function(options)
     assert(type(options.theme) == "string" and options.theme ~= "",
       "Set options.theme to a non-empty theme name")
   end
+  assert(options.agents == nil or type(options.agents) == "table",
+    "options.agents must be a list of custom agent specs")
 
   local function resolve_bin()
     local bin = options.bin and find_binary(options.bin)
@@ -135,29 +160,68 @@ return function(options)
     error("rex-chat/rat-chat binary not found; set options.bin or install rex-chat on PATH or .amber/bin", 0)
   end
 
+  local custom_agents = {}
+  local process_lookup = {}
+  for _, spec in ipairs(BUILTIN_AGENTS) do
+    for _, proc in ipairs(spec.processes or {}) do
+      process_lookup[proc] = { key = spec.key, spec = spec }
+    end
+  end
+  if type(options.agents) == "table" then
+    for i, spec in ipairs(options.agents) do
+      assert(type(spec) == "table", "Each entry in options.agents must be a table")
+      local cmd = nil
+      if type(spec.command) == "table" and #spec.command > 0 then
+        cmd = spec.command
+      elseif type(spec.bin) == "string" and spec.bin ~= "" then
+        cmd = { spec.bin }
+        if type(spec.args) == "table" then
+          for _, a in ipairs(spec.args) do
+            cmd[#cmd + 1] = a
+          end
+        end
+      else
+        error("Each entry in options.agents must define command or bin", 0)
+      end
+      local key = spec.key or spec.id or spec.name or ("custom-" .. tostring(i))
+      local label_name = spec.name or spec.key or basename(cmd[1]) or "Custom"
+      local title = spec.title or ("+ New " .. tostring(label_name) .. " ACP Chat")
+      local entry = {
+        key = tostring(key),
+        title = title,
+        command = cmd,
+      }
+      custom_agents[#custom_agents + 1] = entry
+      local procs = spec.processes or spec.process
+      if type(procs) == "string" and procs ~= "" then
+        process_lookup[procs] = { key = entry.key, custom = entry }
+      elseif type(procs) == "table" then
+        for _, p in ipairs(procs) do
+          if type(p) == "string" and p ~= "" then
+            process_lookup[p] = { key = entry.key, custom = entry }
+          end
+        end
+      end
+    end
+  end
+
   local function resolve_agent_command(agent_name)
-    if agent_name == "opencode" then
-      local bin = find_binary("opencode")
-      if bin then return { bin, "acp" } end
-    elseif agent_name == "gemini" then
-      local bin = find_binary("gemini")
-      if bin then return { bin, "--acp" } end
-    elseif agent_name == "claude" then
-      local bin = find_binary("claude-agent-acp")
-      if bin then return { bin } end
-      if type(options.agent) == "table" and #options.agent > 0 then
-        return options.agent
+    local proc_entry = process_lookup[agent_name]
+    if proc_entry and proc_entry.custom then
+      return copy_command_with_resolved_bin(proc_entry.custom.command)
+    end
+    local spec = (proc_entry and proc_entry.spec) or BUILTIN_BY_KEY[agent_name]
+    if spec then
+      local bin = find_binary(spec.bin)
+      if bin then
+        local out = { bin }
+        for _, a in ipairs(spec.args or {}) do
+          out[#out + 1] = a
+        end
+        return out
       end
-    elseif agent_name == "codex" then
-      local bin = find_binary("codex-acp")
-      if bin then return { bin } end
-      if type(options.agent) == "table" and #options.agent > 0 then
-        return options.agent
-      end
-    elseif agent_name == "pi" then
-      local bin = find_binary("pi-acp")
-      if bin then return { bin } end
-      if type(options.agent) == "table" and #options.agent > 0 then
+      if (spec.key == "claude" or spec.key == "codex" or spec.key == "pi")
+        and type(options.agent) == "table" and #options.agent > 0 then
         return options.agent
       end
     end
@@ -190,7 +254,7 @@ return function(options)
     local recognized_agent = nil
     for _, raw in ipairs(candidates) do
       local base = basename(raw)
-      if base and RECOGNIZED_AGENTS[base] then
+      if base and process_lookup[base] then
         recognized_agent = base
         break
       end
@@ -444,26 +508,42 @@ return function(options)
       }
     end
 
-    local new_presets = {
-      { key = "claude", title = "+ New Claude ACP Chat", bin = "claude-agent-acp" },
-      { key = "codex", title = "+ New Codex ACP Chat", bin = "codex-acp" },
-      { key = "pi", title = "+ New Pi ACP Chat", bin = "pi-acp" },
-      { key = "opencode", title = "+ New OpenCode ACP Chat" },
-    }
-    for _, preset in ipairs(new_presets) do
-      local cmd = preset.bin and (function()
-        local b = find_binary(preset.bin)
-        return b and { b } or nil
-      end)() or resolve_agent_command(preset.key)
+    for _, preset in ipairs(BUILTIN_AGENTS) do
+      if preset.show_in_new ~= false then
+        local cmd = resolve_agent_command(preset.key)
+        if cmd then
+          local id = "new:" .. preset.key
+          local state_dir = session_state_dir(ctx.block_id)
+          if file_exists(state_dir .. "/sock") then
+            state_dir = session_state_dir(ctx.block_id .. "-" .. tostring(os.time()))
+          end
+          items[#items + 1] = {
+            id = id,
+            title = preset.title,
+            subtitle = focused_cwd or state_dir,
+            icon = "terminal",
+          }
+          item_actions[id] = {
+            action = "new",
+            state = state_dir,
+            agent = cmd,
+            cwd = focused_cwd,
+          }
+        end
+      end
+    end
+
+    for _, custom in ipairs(custom_agents) do
+      local cmd = copy_command_with_resolved_bin(custom.command)
       if cmd then
-        local id = "new:" .. preset.key
+        local id = "new:" .. custom.key
         local state_dir = session_state_dir(ctx.block_id)
         if file_exists(state_dir .. "/sock") then
           state_dir = session_state_dir(ctx.block_id .. "-" .. tostring(os.time()))
         end
         items[#items + 1] = {
           id = id,
-          title = preset.title,
+          title = custom.title,
           subtitle = focused_cwd or state_dir,
           icon = "terminal",
         }
@@ -528,7 +608,7 @@ return function(options)
     title = "Chat: Open (Focused Pane or Pick)",
     category = "Chat",
     description = "Open Rex Chat for the focused TUI agent pane, or pick an existing session / agent.",
-    keywords = "rex chat ai agent acp claude codex pi opencode",
+    keywords = "rex chat ai agent acp claude codex pi opencode copilot kiro vibe cursor qwen",
     args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
     run = run_rex_chat,
   }

@@ -163,6 +163,8 @@ chmod +x "$scratch/chat_home/.local/bin/opencode"
 cp "$scratch/path_bin/rat-chat" "$scratch/chat_home/.local/bin/rat-rex-owner"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/gemini"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/pi-acp"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/copilot"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/my-acp-bin"
 : > "$scratch/xdg_data/rat-chat/sessions/existing_session/sock"
 
 env -i \
@@ -258,7 +260,7 @@ assert(cancel_res == nil, "cancel should return nil cleanly")
 assert(#pick_requests == 1)
 assert(pick_requests[1].title == "Rex Chat", "expected picker title Rex Chat")
 local items = pick_requests[1].items
-local has_attach, has_pane, has_new_oc, has_new_pi, has_new_gem = false, false, false, false, false
+local has_attach, has_pane, has_new_oc, has_new_pi, has_new_copilot, has_new_gem, has_uninstalled = false, false, false, false, false, false, false
 for _, item in ipairs(items) do
   assert(type(item.title) == "string" and item.title ~= "", "picker item missing title")
   assert(item.label == nil, "picker item should not use legacy label field")
@@ -282,15 +284,31 @@ for _, item in ipairs(items) do
     assert(item.title == "+ New Pi ACP Chat")
     has_new_pi = true
   end
+  if item.id == "new:copilot" then
+    assert(item.title == "+ New Copilot ACP Chat")
+    has_new_copilot = true
+  end
   if item.id == "new:gemini" then
     has_new_gem = true
+  end
+  if item.id == "new:kiro" or item.id == "new:vibe" or item.id == "new:cursor" or item.id == "new:qwen" then
+    has_uninstalled = true
   end
 end
 assert(has_attach, "missing attach item in picker")
 assert(has_pane, "missing running agent pane item in picker")
 assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
 assert(has_new_pi, "missing + New Pi ACP Chat item in picker")
+assert(has_new_copilot, "missing + New Copilot ACP Chat item in picker")
 assert(not has_new_gem, "unexpected + New Gemini ACP Chat item in picker")
+assert(not has_uninstalled, "uninstalled built-in presets should not appear in picker")
+
+-- Pick + New Copilot ACP Chat -> launches copilot --acp
+next_pick = { id = "new:copilot" }
+actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+local c_copilot = calls[#calls].params.layout.block.options.command
+assert(c_copilot[6] == "--" and c_copilot[7] == scratch .. "/path_bin/copilot" and c_copilot[8] == "--acp",
+  "expected copilot --acp command")
 
 -- Pick the running gemini pane with placement="split"
 next_pick = { id = "pane:block:gem" }
@@ -311,6 +329,34 @@ assert(cmd_theme_opt[4] == "--theme" and cmd_theme_opt[5] == "tokyo-night", "exp
 actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, { theme = "nord" })
 local cmd_theme_arg = calls[#calls].params.layout.block.options.command
 assert(cmd_theme_arg[4] == "--theme" and cmd_theme_arg[5] == "nord", "expected args.theme override forwarded")
+
+-- 5e: custom options.agents supports focus detection and picker entry
+block_procs["block:custom"] = {
+  foreground = { name = "my-tui", argv0 = "my-tui" },
+  cwd = "/Users/test/repo-custom",
+}
+rat_pane({
+  agents = {
+    { key = "myagent", name = "MyAgent", command = { "my-acp-bin", "--serve" }, process = "my-tui" },
+  },
+})
+actions.rex_chat.run({ session_id = "s1", block_id = "block:custom" }, {})
+local cmd_custom_focus = calls[#calls].params.layout.block.options.command
+assert(cmd_custom_focus[2] == "new")
+assert(cmd_custom_focus[6] == "--" and cmd_custom_focus[7] == scratch .. "/path_bin/my-acp-bin" and cmd_custom_focus[8] == "--serve",
+  "expected custom options.agents focus-detect command")
+
+pick_requests = {}
+next_pick = nil
+actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+local has_custom_pick = false
+for _, item in ipairs(pick_requests[1].items) do
+  if item.id == "new:myagent" then
+    assert(item.title == "+ New MyAgent ACP Chat")
+    has_custom_pick = true
+  end
+end
+assert(has_custom_pick, "expected + New MyAgent ACP Chat in picker")
 LUA
 echo "PASS: rex_chat focus detection, sock attach, picker, placement, and --theme"
 
