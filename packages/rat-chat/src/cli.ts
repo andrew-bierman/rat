@@ -11,7 +11,7 @@ const VERSION = "0.1.0";
 const HELP_TEXT = `rat-chat v${VERSION}
 
 Usage:
-  rat-chat new <state-dir> [--owner <bin>] [--transparent] [--theme <name>] [-- <agent> ...]
+  rat-chat new <state-dir> [--owner <bin>] [--session-id <id>] [--transparent] [--theme <name>] [-- <agent> ...]
   rat-chat open <state-dir> [--transparent] [--theme <name>]
   rat-chat serve <state-dir> [--port <n>] [--theme <name>]
   rat-chat setup
@@ -24,8 +24,9 @@ Commands:
   setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
 
 Options:
-  --owner <bin>    Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
-  --transparent    Enable transparent PixelGUI WebView window
+  --owner <bin>       Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
+  --session-id <id>   Attach to an existing ACP session ID (via session/resume or session/load)
+  --transparent       Enable transparent PixelGUI WebView window
   --theme <name>   Theme preset name (default: RAT_THEME or "auto")
   --port <n>       Port for "serve" mode (default: 0 / ephemeral)
   -h, --help       Show this help message
@@ -36,6 +37,7 @@ interface ParsedArgs {
   command: "new" | "open" | "serve" | "setup" | "help" | "version";
   stateDir?: string;
   ownerBin: string;
+  sessionId?: string;
   transparent: boolean;
   theme?: string;
   port: number;
@@ -64,6 +66,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
 
   let stateDir: string | undefined;
   let ownerBin = process.env.RAT_REX_OWNER ?? "rat-rex-owner";
+  let sessionId: string | undefined;
   let transparent = false;
   let theme = process.env.RAT_THEME || undefined;
   let port = 0;
@@ -73,6 +76,9 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     if (arg === "--owner") {
       if (i + 1 >= mainArgs.length) throw new Error("--owner requires a binary path.");
       ownerBin = mainArgs[++i];
+    } else if (arg === "--session-id") {
+      if (i + 1 >= mainArgs.length) throw new Error("--session-id requires a session ID.");
+      sessionId = mainArgs[++i];
     } else if (arg === "--transparent") {
       transparent = true;
     } else if (arg === "--theme") {
@@ -98,7 +104,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     throw new Error(`Missing <state-dir> for "${cmd}".`);
   }
 
-  return { command: cmd, stateDir, ownerBin, transparent, theme, port, agentArgs };
+  return { command: cmd, stateDir, ownerBin, sessionId, transparent, theme, port, agentArgs };
 }
 
 function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): string | null {
@@ -261,12 +267,16 @@ async function ensureOwnerReady(
   owner: OwnerClient,
   ownerBin: string,
   agentArgs: string[],
+  sessionId?: string,
 ): Promise<ChildProcess | null> {
   try {
     await owner.discover();
     return null;
   } catch {
-    if (agentArgs.length === 0) {
+    const canResume =
+      fs.existsSync(path.join(owner.stateDir, "launch.json")) &&
+      fs.existsSync(path.join(owner.stateDir, "journal"));
+    if (!canResume && agentArgs.length === 0) {
       throw new Error(
         `No running rat-rex-owner at ${owner.socketPath}. Pass "-- <agent> ..." to start one.`,
       );
@@ -274,7 +284,15 @@ async function ensureOwnerReady(
   }
 
   fs.mkdirSync(path.dirname(owner.stateDir), { recursive: true });
-  const child = spawn(ownerBin, [owner.stateDir, "create", ...agentArgs], {
+  const canResume =
+    fs.existsSync(path.join(owner.stateDir, "launch.json")) &&
+    fs.existsSync(path.join(owner.stateDir, "journal"));
+  const ownerArgs = canResume
+    ? [owner.stateDir, "resume"]
+    : sessionId
+      ? [owner.stateDir, "attach", sessionId, ...agentArgs]
+      : [owner.stateDir, "create", ...agentArgs];
+  const child = spawn(ownerBin, ownerArgs, {
     stdio: ["ignore", "ignore", "pipe"],
     detached: false,
     env: {
@@ -481,7 +499,7 @@ async function main(): Promise<number> {
   let ownerChild: ChildProcess | null = null;
 
   if (parsed.command === "new") {
-    ownerChild = await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs);
+    ownerChild = await ensureOwnerReady(owner, parsed.ownerBin, parsed.agentArgs, parsed.sessionId);
   } else {
     await owner.discover();
   }
