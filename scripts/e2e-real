@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+
+export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$HOME/.cache}"
+export TMPDIR="${TMPDIR:-$XDG_CACHE_HOME/rex-chat-e2e-tmp}"
+mkdir -p "$TMPDIR"
+
+if [[ "${RAT_E2E_SKIP_BUILD:-0}" != "1" ]]; then
+  cargo build --release --jobs "${CARGO_BUILD_JOBS:-3}" --manifest-path rust/rat-core/Cargo.toml --locked --features acp-wire --bin rat-rex-owner
+  bun install --frozen-lockfile --cwd packages/rat-chat-web
+  bun run --cwd packages/rat-chat-web build
+  bun install --frozen-lockfile --cwd packages/rat-chat
+  bun run --cwd packages/rat-chat build
+fi
+
+node packages/rat-chat/test/e2e-real.mjs

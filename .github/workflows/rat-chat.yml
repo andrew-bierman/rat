@@ -26,6 +26,7 @@ permissions:
 
 jobs:
   bun-chat:
+    name: Fixture & Unit Tests (Bun + PixelGUI)
     runs-on: macos-15
     steps:
       - uses: actions/checkout@v4

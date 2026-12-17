@@ -7,6 +7,7 @@ permissions:
   contents: read
 jobs:
   e2e:
+    name: Fixture E2E (Amber & Owner Fixtures)
     strategy:
       fail-fast: false
       matrix:
@@ -40,3 +41,44 @@ jobs:
           chmod +x "$RUNNER_TEMP/rex-bin/rex"
           echo "$RUNNER_TEMP/rex-bin" >> "$GITHUB_PATH"
       - run: scripts/e2e
+
+  real-e2e:
+    name: Real E2E (UI + Owner + ACP)
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: latest
+      - name: Install Playwright Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/pw"
+          npm --prefix "$RUNNER_TEMP/pw" install --no-save playwright@1.51.1
+          if [ "${{ runner.os }}" = "Linux" ]; then
+            "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+          else
+            "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install chromium
+          fi
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+      - name: Run Real E2E suite
+        env:
+          RAT_E2E_SCREENSHOTS: ${{ runner.temp }}/e2e-screenshots
+        run: scripts/e2e-real
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: real-e2e-screenshots-${{ matrix.os }}
+          path: ${{ runner.temp }}/e2e-screenshots
