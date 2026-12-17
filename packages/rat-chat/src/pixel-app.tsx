@@ -1,34 +1,13 @@
 import React from "react";
-import { createRoot, WebView, type EngineKeyEvent, type OpenWindowPolicy } from "@zenbu-labs/pixel";
+import { createRoot, makeTheme, WebView, type EngineKeyEvent, type OpenWindowPolicy } from "@zenbu-labs/pixel";
+import {
+  buildTerminalTheme,
+  buildWebViewUrl,
+  parsePixelAppConfig,
+  type PixelAppConfig,
+} from "./pixel-theme";
 
-export interface PixelAppConfig {
-  bridgeUrl: string;
-  transparent: boolean;
-}
-
-export function parsePixelAppConfig(
-  argv: string[] = process.argv.slice(2),
-  env: Record<string, string | undefined> = process.env,
-): PixelAppConfig {
-  let bridgeUrl = env.RAT_BRIDGE_URL ?? "";
-  let transparent = env.RAT_TRANSPARENT === "1";
-
-  for (let i = 0; i < argv.length; i += 1) {
-    const arg = argv[i];
-    if (arg === "--url" && i + 1 < argv.length) {
-      bridgeUrl = argv[i + 1];
-      i += 1;
-    } else if (arg === "--transparent") {
-      transparent = true;
-    }
-  }
-
-  if (!bridgeUrl) {
-    throw new Error("Missing bridge URL (--url or RAT_BRIDGE_URL).");
-  }
-
-  return { bridgeUrl, transparent };
-}
+export { parsePixelAppConfig, type PixelAppConfig };
 
 const denyExternalWindows: OpenWindowPolicy = "deny";
 
@@ -53,9 +32,12 @@ export function startPixelApp(config: PixelAppConfig = parsePixelAppConfig()): v
     },
   });
 
+  const terminalTheme = buildTerminalTheme(root.info?.colors, makeTheme);
+  const src = buildWebViewUrl(config.bridgeUrl, terminalTheme, config.theme);
+
   root.render(
     <WebView
-      src={config.bridgeUrl}
+      src={src}
       style={{ width: "100%", height: "100%" }}
       autoFocus
       clipboardRead

@@ -110,14 +110,27 @@ assert(tui_cmd[5] == "new" and tui_cmd[6] == "/tmp_state/s4")
 local ok_tui_remote = pcall(actions.rat_pane_new.run, remote_ctx, { state = "/tmp_state/s4" })
 assert(not ok_tui_remote)
 
--- Case E: init.lua loads cleanly and exposes rat_open_chat, rat_pane_new, rat_pane_open
+-- Case E: init.lua loads cleanly and exposes rat_open_chat, rex_chat, rat_chat, rat_pane_new, rat_pane_open without duplicate registration
 actions = {}
+local reg_counts = {}
+rex.action = function(spec)
+  actions[spec.name] = spec
+  reg_counts[spec.name] = (reg_counts[spec.name] or 0) + 1
+end
 local mod = dofile(repo_root .. "/init.lua")
 assert(type(mod) == "table" and type(mod.setup) == "function")
 mod.setup({ transparent = true })
 assert(actions.rat_open_chat, "rat_open_chat missing")
-assert(actions.rat_pane_new, "rat_pane_new missing")
-assert(actions.rat_pane_open, "rat_pane_open missing")
+assert(reg_counts.rat_open_chat == 1, "expected rat_open_chat registered once, got " .. tostring(reg_counts.rat_open_chat))
+assert(actions.rex_chat, "rex_chat missing")
+assert(actions.rex_chat.title == "Chat: Open (Focused Pane or Pick)")
+assert(actions.rex_chat.category == "Chat")
+assert(type(actions.rex_chat.description) == "string" and actions.rex_chat.description ~= "")
+assert(type(actions.rex_chat.keywords) == "string" and actions.rex_chat.keywords:find("rex", 1, true) and actions.rex_chat.keywords:find("claude", 1, true))
+assert(actions.rex_chat.args and actions.rex_chat.args.theme == "string?")
+assert(actions.rat_chat and actions.rat_chat.category == "Chat" and type(actions.rat_chat.keywords) == "string")
+assert(actions.rat_pane_new and actions.rat_pane_new.category == "Chat" and type(actions.rat_pane_new.keywords) == "string")
+assert(actions.rat_pane_open and actions.rat_pane_open.category == "Chat" and type(actions.rat_pane_open.keywords) == "string")
 LUA
 echo "PASS: pixel mode, ssh/transparent, tui override, init.lua"
 
@@ -298,5 +311,39 @@ assert(c3.params.layout.block.options.cwd == "/Users/test/repo-c")
 local cmd3 = c3.params.layout.block.options.command
 assert(cmd3[2] == "new" and cmd3[3] == scratch .. "/xdg_data/rat-chat/sessions/block_gem")
 assert(cmd3[6] == "--" and cmd3[7] == scratch .. "/path_bin/gemini" and cmd3[8] == "--acp")
+
+-- 5d: --theme forwarding via options.theme and args.theme override
+rat_pane({ theme = "tokyo-night" })
+actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
+local cmd_theme_opt = calls[#calls].params.layout.block.options.command
+assert(cmd_theme_opt[4] == "--theme" and cmd_theme_opt[5] == "tokyo-night", "expected options.theme forwarded")
+
+actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, { theme = "nord" })
+local cmd_theme_arg = calls[#calls].params.layout.block.options.command
+assert(cmd_theme_arg[4] == "--theme" and cmd_theme_arg[5] == "nord", "expected args.theme override forwarded")
 LUA
-echo "PASS: rat_chat focus detection, sock attach, picker, and placement"
+echo "PASS: rat_chat focus detection, sock attach, picker, placement, and --theme"
+
+# 6. Test rex-chat binary discovery preference over rat-chat
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/rex-chat"
+env -i \
+  HOME="$scratch/home" \
+  PATH="$scratch/path_bin:/usr/bin:/bin" \
+  TMPDIR="$TMPDIR" \
+  "$lua_bin" - "$repo_root" "$scratch" <<'LUA'
+local repo_root, scratch = arg[1], arg[2]
+local actions, calls = {}, {}
+rex = {
+  action = function(spec) actions[spec.name] = spec end,
+  call = function(method, params)
+    calls[#calls + 1] = { method = method, params = params }
+    return { ok = true }, nil
+  end,
+}
+local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
+rat_pane({})
+actions.rex_chat.run({ session_id = "s1", block_id = "b1" }, { state = "/tmp_state/rex-bin" })
+assert(calls[#calls].params.layout.block.options.command[1] == scratch .. "/path_bin/rex-chat",
+  "expected rex-chat to be preferred over rat-chat")
+LUA
+echo "PASS: rex-chat binary discovery"

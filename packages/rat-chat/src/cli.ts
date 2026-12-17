@@ -11,9 +11,9 @@ const VERSION = "0.1.0";
 const HELP_TEXT = `rat-chat v${VERSION}
 
 Usage:
-  rat-chat new <state-dir> [--owner <bin>] [--transparent] [-- <agent> ...]
-  rat-chat open <state-dir> [--transparent]
-  rat-chat serve <state-dir> [--port <n>]
+  rat-chat new <state-dir> [--owner <bin>] [--transparent] [--theme <name>] [-- <agent> ...]
+  rat-chat open <state-dir> [--transparent] [--theme <name>]
+  rat-chat serve <state-dir> [--port <n>] [--theme <name>]
   rat-chat setup
   rat-chat --help | --version
 
@@ -26,6 +26,7 @@ Commands:
 Options:
   --owner <bin>    Path to rat-rex-owner binary (default: RAT_REX_OWNER or "rat-rex-owner")
   --transparent    Enable transparent PixelGUI WebView window
+  --theme <name>   Theme preset name (default: RAT_THEME or "auto")
   --port <n>       Port for "serve" mode (default: 0 / ephemeral)
   -h, --help       Show this help message
   -v, --version    Show version
@@ -36,6 +37,7 @@ interface ParsedArgs {
   stateDir?: string;
   ownerBin: string;
   transparent: boolean;
+  theme?: string;
   port: number;
   agentArgs: string[];
 }
@@ -63,6 +65,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   let stateDir: string | undefined;
   let ownerBin = process.env.RAT_REX_OWNER ?? "rat-rex-owner";
   let transparent = false;
+  let theme = process.env.RAT_THEME || undefined;
   let port = 0;
 
   for (let i = 1; i < mainArgs.length; i += 1) {
@@ -72,6 +75,9 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
       ownerBin = mainArgs[++i];
     } else if (arg === "--transparent") {
       transparent = true;
+    } else if (arg === "--theme") {
+      if (i + 1 >= mainArgs.length) throw new Error("--theme requires a theme name.");
+      theme = mainArgs[++i];
     } else if (arg === "--port") {
       if (i + 1 >= mainArgs.length) throw new Error("--port requires a port number.");
       const parsed = Number(mainArgs[++i]);
@@ -92,7 +98,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     throw new Error(`Missing <state-dir> for "${cmd}".`);
   }
 
-  return { command: cmd, stateDir, ownerBin, transparent, port, agentArgs };
+  return { command: cmd, stateDir, ownerBin, transparent, theme, port, agentArgs };
 }
 
 function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): string | null {
@@ -348,7 +354,7 @@ function waitForChildExit(child: ChildProcess): Promise<number> {
   });
 }
 
-async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<number> {
+async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: string): Promise<number> {
   const pixelPkgDir = findPixelPackageDir();
   const entry = resolvePixelAppEntry();
 
@@ -356,6 +362,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
     ...process.env,
     RAT_BRIDGE_URL: bridgeUrl,
     RAT_TRANSPARENT: transparent ? "1" : "0",
+    ...(theme ? { RAT_THEME: theme } : {}),
   };
   delete env.ELECTRON_RUN_AS_NODE;
 
@@ -365,6 +372,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
   if (pixelBin && jsRuntime) {
     const args = [pixelBin, entry, "--", "--url", bridgeUrl];
     if (transparent) args.push("--transparent");
+    if (theme) args.push("--theme", theme);
 
     const child = spawn(jsRuntime, args, {
       stdio: "inherit",
@@ -397,6 +405,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean): Promise<nu
   try {
     const args = [bootstrap, entry, "--url", bridgeUrl];
     if (transparent) args.push("--transparent");
+    if (theme) args.push("--theme", theme);
 
     const child = spawn(electronBin, args, {
       stdio: ["inherit", "inherit", stderrFd],
@@ -461,7 +470,7 @@ async function main(): Promise<number> {
   }
 
   try {
-    return await runPixelHost(bridge.url, parsed.transparent);
+    return await runPixelHost(bridge.url, parsed.transparent, parsed.theme);
   } finally {
     shutdown();
   }

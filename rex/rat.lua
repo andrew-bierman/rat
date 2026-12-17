@@ -8,7 +8,11 @@ local function encode(value)
   end))
 end
 
+local open_chat_registered = false
+
 local function register_open_chat(adapter)
+  if open_chat_registered then return end
+  open_chat_registered = true
   rex.action {
     name = "rat_open_chat",
     title = "Open as Rat Chat",

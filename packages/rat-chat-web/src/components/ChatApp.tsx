@@ -48,7 +48,12 @@ import { RichBlockView, ToolContentDiff } from "./RichBlockView";
 type ThemeMode = "system" | "light" | "dark";
 
 function useThemeMode() {
-  const [mode, setMode] = useState<ThemeMode>("system");
+  const [mode, setMode] = useState<ThemeMode>(() => {
+    if (typeof document !== "undefined" && document.documentElement.dataset.rexThemeActive === "1") {
+      return document.documentElement.classList.contains("dark") ? "dark" : "light";
+    }
+    return "system";
+  });
 
   useEffect(() => {
     const root = document.documentElement;
