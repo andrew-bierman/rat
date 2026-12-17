@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 wf = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
 assert '--repo "$GITHUB_REPOSITORY"' in wf, "release.yml must pass --repo \"$GITHUB_REPOSITORY\" to gh release create"
+assert 'gh release upload "$GITHUB_REF_NAME"' in wf and "--clobber" in wf, "release.yml must upload with --clobber when release already exists"
 cargo = Path("rust/rat-core/Cargo.toml").read_text(encoding="utf-8")
 m = re.search(r'^version\s*=\s*"(\d+\.\d+\.\d+)"', cargo, re.MULTILINE)
 assert m and m.group(1) != "0.1.0", f"rat-core Cargo.toml version drifted: {m and m.group(1)!r}"
