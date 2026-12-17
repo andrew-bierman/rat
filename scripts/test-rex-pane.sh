@@ -46,7 +46,7 @@ rex = {
     calls[#calls + 1] = { method = method, params = params }
     return { ok = true }, nil
   end,
-  layout = { block = function(spec) return spec end },
+  layout = { block = function(spec) return { block = spec } end },
   session = { new_window = function(spec) return spec, nil end },
 }
 
@@ -67,6 +67,9 @@ assert(actions.rex_chat_new and actions.rex_chat_new.title == "Chat: New ACP Pan
 assert(actions.rex_chat_open and actions.rex_chat_open.title == "Chat: Reopen ACP Pane")
 
 actions.rex_chat_new.run(remote_ctx, { state = "/tmp_state/s1" })
+assert(calls[#calls].method == "session.new_layer", "rex_chat_new should default to floating panel")
+assert(calls[#calls].params.layout.block.options.shell == "none", "expected shell = none")
+assert(calls[#calls].params.layout.block.options.exit.on_completion == false, "expected exit.on_completion = false")
 local cmd = calls[#calls].params.layout.block.options.command
 assert(cmd[1] == scratch .. "/explicit-rat-chat", "expected explicit bin")
 assert(cmd[2] == "new" and cmd[3] == "/tmp_state/s1")
@@ -189,8 +192,26 @@ local block_procs = {
     child = { name = "gemini", argv0 = "gemini" },
     cwd = "/Users/test/repo-c",
   },
+  ["block:agy-win"] = {
+    foreground = { pid = 83292, name = "login" },
+    child = { pid = 83292, name = "login" },
+    cwd = "/Users/test/repo-agy",
+  },
 }
 local view_tree = {
+  windows = {
+    {
+      window_id = "window:1",
+      label = "Canal AI | AGY",
+      layers = {
+        {
+          blocks = {
+            { block_id = "block:agy-win", flavor = "com.superlogical.terminal.shell" },
+          },
+        },
+      },
+    },
+  },
   layout = {
     first = { block = { id = "block:shell", flavor = "com.superlogical.terminal.shell" } },
     second = { block = { id = "block:gem", flavor = "com.superlogical.terminal.shell" } },
@@ -217,6 +238,12 @@ rex = {
   exec = function(argv, opts)
     if argv[1] == "ls" then
       return { stdout = "existing_session\n", status = 0 }, nil
+    end
+    if argv[1] == "ps" then
+      return {
+        stdout = "83292 55475 /usr/bin/login\n83293 83292 zsh\n83294 83293 /Users/test/.local/share/mise/shims/agy\n",
+        status = 0,
+      }, nil
     end
     return { stdout = "", status = 0 }, nil
   end,
@@ -261,7 +288,7 @@ assert(cancel_res == nil, "cancel should return nil cleanly")
 assert(#pick_requests == 1)
 assert(pick_requests[1].title == "Rex Chat", "expected picker title Rex Chat")
 local items = pick_requests[1].items
-local has_attach, has_pane, has_new_agy, has_new_oc, has_new_pi, has_new_copilot, has_new_gem, has_uninstalled = false, false, false, false, false, false, false, false
+local has_attach, has_pane, has_agy_pane, has_new_agy, has_new_oc, has_new_pi, has_new_copilot, has_new_gem, has_uninstalled = false, false, false, false, false, false, false, false, false
 for _, item in ipairs(items) do
   assert(type(item.title) == "string" and item.title ~= "", "picker item missing title")
   assert(item.label == nil, "picker item should not use legacy label field")
@@ -276,6 +303,11 @@ for _, item in ipairs(items) do
     assert(item.title == "Pane: gemini (block:gem)")
     assert(item.subtitle == "/Users/test/repo-c")
     has_pane = true
+  end
+  if item.id == "pane:block:agy-win" then
+    assert(item.title == "Pane: agy — Canal AI | AGY")
+    assert(item.subtitle == "/Users/test/repo-agy")
+    has_agy_pane = true
   end
   if item.id == "new:agy" then
     assert(item.title == "+ New Antigravity (agy) ACP Chat")
@@ -302,6 +334,7 @@ for _, item in ipairs(items) do
 end
 assert(has_attach, "missing attach item in picker")
 assert(has_pane, "missing running agent pane item in picker")
+assert(has_agy_pane, "missing login-descendant agy pane item in picker")
 assert(has_new_agy, "missing + New Antigravity (agy) ACP Chat item in picker")
 assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
 assert(has_new_pi, "missing + New Pi ACP Chat item in picker")

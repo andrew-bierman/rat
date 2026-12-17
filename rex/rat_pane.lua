@@ -230,7 +230,67 @@ return function(options)
     return nil
   end
 
-  local function detect_pane_agent(session_id, block_id)
+  local function snapshot_process_table()
+    if type(rex.exec) ~= "function" then
+      return nil
+    end
+    local ok, res, err = pcall(rex.exec, { "ps", "-eo", "pid=,ppid=,comm=" }, { timeout = 2 })
+    if not ok or err or not res then
+      return nil
+    end
+    local out = type(res) == "table" and res.stdout or (type(res) == "string" and res or "")
+    if type(out) ~= "string" or out == "" then
+      return nil
+    end
+    local children = {}
+    for line in out:gmatch("[^\r\n]+") do
+      local pid_s, ppid_s, comm = line:match("^%s*(%d+)%s+(%d+)%s+(.+)$")
+      if pid_s and ppid_s and comm then
+        local pid = tonumber(pid_s)
+        local ppid = tonumber(ppid_s)
+        if pid and ppid then
+          local list = children[ppid]
+          if not list then
+            list = {}
+            children[ppid] = list
+          end
+          list[#list + 1] = { pid = pid, comm = comm:gsub("%s+$", "") }
+        end
+      end
+    end
+    return children
+  end
+
+  local function find_descendant_agent(root_pid, proc_table)
+    if type(root_pid) ~= "number" or type(proc_table) ~= "table" then
+      return nil
+    end
+    local queue = { { pid = root_pid, depth = 0 } }
+    local visited = { [root_pid] = true }
+    local head = 1
+    while head <= #queue do
+      local cur = queue[head]
+      head = head + 1
+      if cur.depth < 6 then
+        local kids = proc_table[cur.pid]
+        if kids then
+          for _, k in ipairs(kids) do
+            if not visited[k.pid] then
+              visited[k.pid] = true
+              local base = basename(k.comm)
+              if base and process_lookup[base] then
+                return base
+              end
+              queue[#queue + 1] = { pid = k.pid, depth = cur.depth + 1 }
+            end
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  local function detect_pane_agent(session_id, block_id, proc_table)
     if type(rex.block) ~= "table" or type(rex.block.call) ~= "function" then
       return nil
     end
@@ -259,6 +319,15 @@ return function(options)
       if base and process_lookup[base] then
         recognized_agent = base
         break
+      end
+    end
+
+    if not recognized_agent and proc_table then
+      local root_pid = (type(info.foreground) == "table" and info.foreground.pid)
+        or (type(info.child) == "table" and info.child.pid)
+        or nil
+      if type(root_pid) == "number" then
+        recognized_agent = find_descendant_agent(root_pid, proc_table)
       end
     end
 
@@ -298,13 +367,16 @@ return function(options)
     return sessions
   end
 
-  local function collect_block_ids(node, seen, out)
+  local function collect_blocks(node, seen, out, win_label)
     if type(node) ~= "table" then return end
+    local current_label = (type(node.window_id) == "string" and type(node.label) == "string" and node.label ~= "")
+      and node.label
+      or win_label
     if type(node.block) == "table" then
       local id = node.block.id or node.block.block_id
       if type(id) == "string" and id ~= "" and not seen[id] then
         seen[id] = true
-        out[#out + 1] = id
+        out[#out + 1] = { block_id = id, window_label = current_label }
       end
     end
     if type(node.blocks) == "table" then
@@ -313,49 +385,47 @@ return function(options)
           local id = blk.id or blk.block_id or (type(k) == "string" and k or nil)
           if type(id) == "string" and id ~= "" and not seen[id] then
             seen[id] = true
-            out[#out + 1] = id
+            out[#out + 1] = { block_id = id, window_label = current_label }
           end
         end
       end
     end
-    for _, key in ipairs({ "layout", "children", "tabs", "layers", "first", "second" }) do
+    for _, key in ipairs({ "windows", "layers", "layout", "children", "tabs", "first", "second" }) do
       if type(node[key]) == "table" then
-        collect_block_ids(node[key], seen, out)
+        collect_blocks(node[key], seen, out, current_label)
       end
     end
     for i = 1, #node do
       if type(node[i]) == "table" then
-        collect_block_ids(node[i], seen, out)
+        collect_blocks(node[i], seen, out, current_label)
       end
     end
   end
 
-  local function discover_agent_panes(session_id)
+  local function discover_agent_panes(session_id, proc_table)
     local panes = {}
     local ok, view, err = pcall(rex.call, "session.view", { session_id = session_id })
     if not ok or err or type(view) ~= "table" then
       return panes
     end
-    local block_ids = {}
-    collect_block_ids(view, {}, block_ids)
-    for _, block_id in ipairs(block_ids) do
-      local info = detect_pane_agent(session_id, block_id)
+    local blocks = {}
+    collect_blocks(view, {}, blocks, nil)
+    for _, b in ipairs(blocks) do
+      local info = detect_pane_agent(session_id, b.block_id, proc_table)
       if info and info.agent and info.command then
+        info.window_label = b.window_label
         panes[#panes + 1] = info
       end
     end
     return panes
   end
 
-  local function resolve_placement(args, is_rex_chat)
+  local function resolve_placement(args, _is_rex_chat)
     local effective = (args and args.placement) or placement
     assert(effective == "auto" or effective == "panel" or effective == "split",
       "Set placement to auto, panel, or split")
-    if is_rex_chat then
-      if effective == "split" then return "split" end
-      return "panel"
-    end
-    return effective == "panel" and "panel" or "split"
+    if effective == "split" then return "split" end
+    return "panel"
   end
 
   local function launch(ctx, args, action, is_rex_chat)
@@ -397,30 +467,51 @@ return function(options)
       end
     end
 
-    local block_options = { command = command }
+    local block_options = {
+      shell = "none",
+      command = command,
+      exit = { on_completion = false },
+    }
     if type(args.cwd) == "string" and args.cwd ~= "" then
       block_options.cwd = args.cwd
     end
-    local layout = { block = {
-      flavor = "com.superlogical.terminal.shell", label = "Rex Chat",
+    local block_spec = {
+      flavor = "com.superlogical.terminal.shell",
+      label = "Rex Chat",
       options = block_options,
-    } }
+    }
+    local layout = (type(rex.layout) == "table" and type(rex.layout.block) == "function")
+      and rex.layout.block(block_spec)
+      or { block = block_spec }
 
     local target_placement = resolve_placement(args, is_rex_chat)
     local result, err
     if target_placement == "panel" then
-      result, err = rex.call("session.new_layer", {
+      local layer_req = {
         session_id = ctx.session_id,
         bounds = panel_bounds,
         focus = true,
         layout = layout,
-      })
+      }
+      if type(rex.session) == "table" and type(rex.session.new_layer) == "function" then
+        result, err = rex.session.new_layer(layer_req)
+      else
+        result, err = rex.call("session.new_layer", layer_req)
+      end
     else
-      result, err = rex.call("session.new_split", {
-        session_id = ctx.session_id, anchor_id = ctx.block_id,
-        direction = "horizontal", side = "after", focus = true,
+      local split_req = {
+        session_id = ctx.session_id,
+        anchor_id = ctx.block_id,
+        direction = "horizontal",
+        side = "after",
+        focus = true,
         layout = layout,
-      })
+      }
+      if type(rex.session) == "table" and type(rex.session.new_split) == "function" then
+        result, err = rex.session.new_split(split_req)
+      else
+        result, err = rex.call("session.new_split", split_req)
+      end
     end
     if err then error(err, 0) end
     return result
@@ -434,7 +525,8 @@ return function(options)
       error("Choose a local Rex terminal pane", 0)
     end
 
-    local focused_info = detect_pane_agent(ctx.session_id, ctx.block_id)
+    local proc_table = snapshot_process_table()
+    local focused_info = detect_pane_agent(ctx.session_id, ctx.block_id, proc_table)
     local focused_cwd = focused_info and focused_info.cwd or nil
 
     if type(args.state) == "string" and args.state ~= "" then
@@ -491,13 +583,13 @@ return function(options)
       }
     end
 
-    for _, p in ipairs(discover_agent_panes(ctx.session_id)) do
+    for _, p in ipairs(discover_agent_panes(ctx.session_id, proc_table)) do
       local id = "pane:" .. p.block_id
       local p_state = session_state_dir(p.block_id)
       local p_action = file_exists(p_state .. "/sock") and "open" or "new"
       items[#items + 1] = {
         id = id,
-        title = "Pane: " .. p.agent .. " (" .. p.block_id .. ")",
+        title = "Pane: " .. p.agent .. (p.window_label and (" — " .. p.window_label) or (" (" .. p.block_id .. ")")),
         subtitle = p.cwd or p_state,
         detail = p_action == "open" and "live" or "pane",
         icon = "terminal",
