@@ -302,14 +302,29 @@ return function(options)
   end
 
   local function detect_pane_agent(session_id, block_id, proc_table)
-    if type(rex.block) ~= "table" or type(rex.block.call) ~= "function" then
-      return nil
+    local info = nil
+    if type(rex.call) == "function" then
+      local ok, res, call_err = pcall(rex.call, "block.method", {
+        session_id = session_id,
+        block_id = block_id,
+        flavor = "com.superlogical.terminal",
+        method = "process",
+        params = {},
+      })
+      if ok and not call_err and type(res) == "table" and (res.foreground ~= nil or res.child ~= nil or res.cwd ~= nil or res.home ~= nil) then
+        info = res
+      end
     end
-    local ok, info, call_err = pcall(rex.block.call, "com.superlogical.terminal", "process", {
-      session_id = session_id,
-      block_id = block_id,
-    })
-    if not ok or call_err or type(info) ~= "table" then
+    if not info and type(rex.block) == "table" and type(rex.block.call) == "function" then
+      local ok, res, call_err = pcall(rex.block.call, "com.superlogical.terminal", "process", {
+        session_id = session_id,
+        block_id = block_id,
+      })
+      if ok and not call_err and type(res) == "table" then
+        info = res
+      end
+    end
+    if type(info) ~= "table" then
       return nil
     end
 
@@ -378,9 +393,9 @@ return function(options)
     return sessions
   end
 
-  local function discover_atuin_threads(limit)
+  local function discover_atuin_threads(limit, force)
     local threads = {}
-    if options.atuin_threads == false then
+    if not force and options.atuin_threads ~= true then
       return threads
     end
     if type(rex.exec) ~= "function" or type(rex.json) ~= "table" or type(rex.json.decode) ~= "function" then
@@ -602,6 +617,33 @@ return function(options)
     return result
   end
 
+  local function append_atuin_thread_items(items, item_actions, limit, force)
+    for _, t in ipairs(discover_atuin_threads(limit, force)) do
+      local cmd = resolve_agent_command(t.agent_key)
+      if cmd then
+        local id = "atuin:" .. t.atuin_id
+        local t_state = session_state_dir("atuin_" .. t.atuin_id)
+        local t_action = file_exists(t_state .. "/sock") and "open" or "new"
+        local raw_title = (t.title and t.title ~= "") and t.title or (t.preview and t.preview:gsub("%s+", " "):sub(1, 72)) or t.atuin_id
+        local subtitle = t.harness .. (t.cwd and (" · " .. t.cwd) or "")
+        items[#items + 1] = {
+          id = id,
+          title = raw_title,
+          subtitle = subtitle,
+          detail = t_action == "open" and "live" or (t.message_count and (tostring(t.message_count) .. " msgs") or t.harness),
+          icon = "terminal",
+        }
+        item_actions[id] = {
+          action = t_action,
+          state = t_state,
+          agent = cmd,
+          cwd = t.cwd,
+          session_id = t.session_id,
+        }
+      end
+    end
+  end
+
   local function run_rex_chat(ctx, args)
     args = args or {}
     resolve_bin()
@@ -755,29 +797,8 @@ return function(options)
       }
     end
 
-    for _, t in ipairs(discover_atuin_threads(options.atuin_limit or 100)) do
-      local cmd = resolve_agent_command(t.agent_key)
-      if cmd then
-        local id = "atuin:" .. t.atuin_id
-        local t_state = session_state_dir("atuin_" .. t.atuin_id)
-        local t_action = file_exists(t_state .. "/sock") and "open" or "new"
-        local raw_title = (t.title and t.title ~= "") and t.title or (t.preview and t.preview:gsub("%s+", " "):sub(1, 72)) or t.atuin_id
-        local subtitle = t.harness .. (t.cwd and (" · " .. t.cwd) or "")
-        items[#items + 1] = {
-          id = id,
-          title = raw_title,
-          subtitle = subtitle,
-          detail = t_action == "open" and "live" or (t.message_count and (tostring(t.message_count) .. " msgs") or t.harness),
-          icon = "terminal",
-        }
-        item_actions[id] = {
-          action = t_action,
-          state = t_state,
-          agent = cmd,
-          cwd = t.cwd,
-          session_id = t.session_id,
-        }
-      end
+    if options.atuin_threads == true then
+      append_atuin_thread_items(items, item_actions, options.atuin_limit or 100, false)
     end
 
     if type(rex.ui) ~= "table" or type(rex.ui.pick) ~= "function" then
@@ -808,6 +829,46 @@ return function(options)
     }, target.action, true)
   end
 
+  local function run_rex_chat_atuin(ctx, args)
+    args = args or {}
+    resolve_bin()
+    local allow_remote = (options.ssh == true)
+    if not ctx.session_id or not ctx.block_id or (ctx.server and not allow_remote) then
+      error("Choose a local Rex terminal pane", 0)
+    end
+
+    local items = {}
+    local item_actions = {}
+    append_atuin_thread_items(items, item_actions, options.atuin_limit or 100, true)
+
+    if type(rex.ui) ~= "table" or type(rex.ui.pick) ~= "function" then
+      error("rex.ui.pick is not available", 0)
+    end
+    local chosen = rex.ui.pick {
+      title = "Rex Chat · Atuin Threads",
+      placeholder = "Search Atuin threads to attach via ACP…",
+      items = items,
+    }
+    if chosen == nil then
+      return nil
+    end
+
+    local chosen_id = type(chosen) == "table" and chosen.id or chosen
+    local target = item_actions[chosen_id]
+    if not target then
+      return nil
+    end
+
+    return launch(ctx, {
+      state = target.state,
+      placement = args.placement,
+      theme = args.theme,
+      agent = target.agent,
+      cwd = target.cwd,
+      session_id = target.session_id,
+    }, target.action, true)
+  end
+
   rex.action {
     name = "rex_chat",
     title = "Chat: Open (Focused Pane or Pick)",
@@ -816,6 +877,15 @@ return function(options)
     keywords = "rex chat ai agent acp agy claude codex pi opencode copilot kiro vibe cursor qwen",
     args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
     run = run_rex_chat,
+  }
+  rex.action {
+    name = "rex_chat_atuin",
+    title = "Chat: Attach from Atuin Threads",
+    category = "Chat",
+    description = "Browse Atuin threads and attach Rex Chat to a thread via ACP session/resume or session/load.",
+    keywords = "rex chat atuin threads resume attach acp",
+    args = { placement = "string?", theme = "string?" },
+    run = run_rex_chat_atuin,
   }
   rex.action {
     name = "rex_chat_new",
