@@ -44,13 +44,15 @@ cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --featur
 
 ## Installing with Amber
 
-Add `andrew-bierman/rat` to your `~/.config/rex/init.lua`:
+Add `andrew-bierman/rex-chat` to your `~/.config/rex/init.lua`:
 
 ```lua
+local amber = dofile(os.getenv("HOME") .. "/.local/share/rex/amber/amber.lua")
+
 amber.setup({
   plugins = {
     {
-      "andrew-bierman/rat",
+      "andrew-bierman/rex-chat",
       build = 'cargo build --manifest-path rust/rat-core/Cargo.toml --locked --release --features acp-wire --bin rat-rex-owner && mkdir -p "$AMBER_PREFIX/bin" && cp rust/rat-core/target/release/rat-rex-owner "$AMBER_PREFIX/bin/rat-rex-owner" && bun install --cwd packages/rat-chat-web && bun run --cwd packages/rat-chat-web build && bun install --cwd packages/rat-chat && bun run --cwd packages/rat-chat build && cp packages/rat-chat/dist/rat-chat "$AMBER_PREFIX/bin/rat-chat" && ln -sf rat-chat "$AMBER_PREFIX/bin/rex-chat"',
       opts = {
         renderer = "auto",

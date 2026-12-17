@@ -14,9 +14,6 @@ function loadPlaywright() {
       candidates.push(path.join(dir, "playwright"));
     }
   }
-  candidates.push(
-    path.join(os.homedir(), ".local/share/mise/installs/playwright/1.65.1/node_modules/playwright"),
-  );
   for (const mod of candidates) {
     try {
       return require(mod);
