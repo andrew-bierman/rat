@@ -1,6 +1,7 @@
 -- Optional adapter passed when loading this chunk. Return true after opening a
 -- panel, false if unavailable before any side effects, or raise on failure.
-local launch_panel = ...
+local arg0 = ...
+local launch_panel = type(arg0) == "function" and arg0 or nil
 
 local function encode(value)
   return (value:gsub("([^%w%-._~])", function(c)
@@ -38,8 +39,8 @@ local function register_open_chat(adapter)
   }
 end
 
-if type(rex) == "table" and type(rex.action) == "function" then
-  register_open_chat(type(launch_panel) == "function" and launch_panel or nil)
+if type(arg0) ~= "string" and type(rex) == "table" and type(rex.action) == "function" then
+  register_open_chat(launch_panel)
 end
 
 local function load_rat_pane()
@@ -59,7 +60,9 @@ local M = {}
 
 function M.setup(opts, _context)
   opts = opts or {}
-  register_open_chat(type(opts.launch_panel) == "function" and opts.launch_panel or nil)
+  if opts.legacy_rat_actions == true then
+    register_open_chat(type(opts.launch_panel) == "function" and opts.launch_panel or nil)
+  end
   local register_pane = load_rat_pane()
   register_pane(opts)
   return M

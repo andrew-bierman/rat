@@ -67,10 +67,10 @@ rat_pane({
   owner = "/opt/bin/rat-rex-owner",
   agent = { "/opt/bin/opencode", "acp" },
 })
-assert(actions.rat_pane_new and actions.rat_pane_new.title == "Rat: New ACP Pane")
-assert(actions.rat_pane_open and actions.rat_pane_open.title == "Rat: Reopen ACP Pane")
+assert(actions.rex_chat_new and actions.rex_chat_new.title == "Chat: New ACP Pane")
+assert(actions.rex_chat_open and actions.rex_chat_open.title == "Chat: Reopen ACP Pane")
 
-actions.rat_pane_new.run(remote_ctx, { state = "/tmp_state/s1" })
+actions.rex_chat_new.run(remote_ctx, { state = "/tmp_state/s1" })
 local cmd = calls[#calls].params.layout.block.options.command
 assert(cmd[1] == scratch .. "/explicit-rat-chat", "expected explicit bin")
 assert(cmd[2] == "new" and cmd[3] == "/tmp_state/s1")
@@ -78,7 +78,7 @@ assert(cmd[4] == "--owner" and cmd[5] == "/opt/bin/rat-rex-owner")
 assert(cmd[6] == "--transparent")
 assert(cmd[7] == "--" and cmd[8] == "/opt/bin/opencode" and cmd[9] == "acp")
 
-actions.rat_pane_open.run(local_ctx, { state = "/tmp_state/s1" })
+actions.rex_chat_open.run(local_ctx, { state = "/tmp_state/s1" })
 local open_cmd = calls[#calls].params.layout.block.options.command
 assert(open_cmd[1] == scratch .. "/explicit-rat-chat")
 assert(open_cmd[2] == "open" and open_cmd[3] == "/tmp_state/s1")
@@ -86,12 +86,12 @@ assert(open_cmd[4] == "--transparent" and open_cmd[5] == nil)
 
 -- Case B: pixel mode without ssh rejects remote ctx.server
 rat_pane({ renderer = "pixel", bin = scratch .. "/explicit-rat-chat" })
-local ok_remote, err_remote = pcall(actions.rat_pane_new.run, remote_ctx, { state = "/tmp_state/s2" })
+local ok_remote, err_remote = pcall(actions.rex_chat_new.run, remote_ctx, { state = "/tmp_state/s2" })
 assert(not ok_remote and tostring(err_remote):find("Choose a local Rex terminal pane", 1, true))
 
 -- Case C: auto mode finds rat-chat on PATH
 rat_pane({})
-actions.rat_pane_new.run(local_ctx, { state = "/tmp_state/s3" })
+actions.rex_chat_new.run(local_ctx, { state = "/tmp_state/s3" })
 assert(calls[#calls].params.layout.block.options.command[1] == scratch .. "/path_bin/rat-chat")
 
 -- Case D: explicit tui mode forces legacy python/launcher/config even when rat-chat is on PATH
@@ -101,16 +101,16 @@ rat_pane({
   launcher = "/opt/rat/scripts/rat-pane",
   config = "/opt/rat/pane.json",
 })
-actions.rat_pane_new.run(local_ctx, { state = "/tmp_state/s4" })
+actions.rex_chat_new.run(local_ctx, { state = "/tmp_state/s4" })
 local tui_cmd = calls[#calls].params.layout.block.options.command
 assert(tui_cmd[1] == "/usr/bin/python3")
 assert(tui_cmd[2] == "/opt/rat/scripts/rat-pane")
 assert(tui_cmd[3] == "--config" and tui_cmd[4] == "/opt/rat/pane.json")
 assert(tui_cmd[5] == "new" and tui_cmd[6] == "/tmp_state/s4")
-local ok_tui_remote = pcall(actions.rat_pane_new.run, remote_ctx, { state = "/tmp_state/s4" })
+local ok_tui_remote = pcall(actions.rex_chat_new.run, remote_ctx, { state = "/tmp_state/s4" })
 assert(not ok_tui_remote)
 
--- Case E: init.lua loads cleanly and exposes rat_open_chat, rex_chat, rat_chat, rat_pane_new, rat_pane_open without duplicate registration
+-- Case E: init.lua loads cleanly and exposes rex_chat, rex_chat_new, rex_chat_open while hiding legacy rat_* actions by default
 actions = {}
 local reg_counts = {}
 rex.action = function(spec)
@@ -120,14 +120,26 @@ end
 local mod = dofile(repo_root .. "/init.lua")
 assert(type(mod) == "table" and type(mod.setup) == "function")
 mod.setup({ transparent = true })
-assert(actions.rat_open_chat, "rat_open_chat missing")
-assert(reg_counts.rat_open_chat == 1, "expected rat_open_chat registered once, got " .. tostring(reg_counts.rat_open_chat))
 assert(actions.rex_chat, "rex_chat missing")
 assert(actions.rex_chat.title == "Chat: Open (Focused Pane or Pick)")
 assert(actions.rex_chat.category == "Chat")
 assert(type(actions.rex_chat.description) == "string" and actions.rex_chat.description ~= "")
 assert(type(actions.rex_chat.keywords) == "string" and actions.rex_chat.keywords:find("rex", 1, true) and actions.rex_chat.keywords:find("claude", 1, true))
 assert(actions.rex_chat.args and actions.rex_chat.args.theme == "string?")
+assert(actions.rex_chat_new and actions.rex_chat_new.title == "Chat: New ACP Pane" and actions.rex_chat_new.category == "Chat")
+assert(actions.rex_chat_open and actions.rex_chat_open.title == "Chat: Reopen ACP Pane" and actions.rex_chat_open.category == "Chat")
+assert(actions.rat_open_chat == nil, "rat_open_chat should not be registered by default")
+assert(actions.rat_chat == nil, "rat_chat should not be registered by default")
+assert(actions.rat_pane_new == nil, "rat_pane_new should not be registered by default")
+assert(actions.rat_pane_open == nil, "rat_pane_open should not be registered by default")
+
+-- Case F: legacy_rat_actions = true registers legacy rat_* actions alongside rex_chat*
+actions = {}
+reg_counts = {}
+mod.setup({ transparent = true, legacy_rat_actions = true })
+assert(actions.rex_chat and actions.rex_chat_new and actions.rex_chat_open)
+assert(actions.rat_open_chat, "rat_open_chat missing when legacy_rat_actions = true")
+assert(reg_counts.rat_open_chat == 1, "expected rat_open_chat registered once, got " .. tostring(reg_counts.rat_open_chat))
 assert(actions.rat_chat and actions.rat_chat.category == "Chat" and type(actions.rat_chat.keywords) == "string")
 assert(actions.rat_pane_new and actions.rat_pane_new.category == "Chat" and type(actions.rat_pane_new.keywords) == "string")
 assert(actions.rat_pane_open and actions.rat_pane_open.category == "Chat" and type(actions.rat_pane_open.keywords) == "string")
@@ -152,7 +164,7 @@ rex = {
 }
 local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
 rat_pane({})
-actions.rat_pane_new.run({ session_id = "s1", block_id = "b1" }, { state = "/tmp_state/amber" })
+actions.rex_chat_new.run({ session_id = "s1", block_id = "b1" }, { state = "/tmp_state/amber" })
 assert(calls[#calls].params.layout.block.options.command[1] == scratch .. "/amber/bin/rat-chat")
 LUA
 echo "PASS: Amber .amber/bin discovery"
@@ -178,7 +190,7 @@ rat_pane({
   launcher = "/opt/rat/experiments/kittybrowser/rex_chat.py",
   config = "/opt/rat/pane.json",
 })
-actions.rat_pane_open.run({ session_id = "s1", block_id = "b1" }, { state = "/tmp_state/legacy" })
+actions.rex_chat_open.run({ session_id = "s1", block_id = "b1" }, { state = "/tmp_state/legacy" })
 local cmd = calls[#calls].params.layout.block.options.command
 assert(cmd[1] == "/usr/bin/python3")
 assert(cmd[2] == "/opt/rat/experiments/kittybrowser/rex_chat.py")
@@ -260,10 +272,10 @@ rex = {
 
 local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
 rat_pane({})
-assert(actions.rat_chat and actions.rat_chat.title == "Rat: Open Chat (Focused Pane or Pick)")
+assert(actions.rex_chat and actions.rex_chat.title == "Chat: Open (Focused Pane or Pick)")
 
 -- 5a: Focused on an opencode pane -> auto-launches `new` in session.new_layer with opencode acp, --owner, cwd, and deterministic state dir
-actions.rat_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
+actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
 local c1 = calls[#calls]
 assert(c1.method == "session.new_layer", "expected session.new_layer, got " .. tostring(c1.method))
 assert(c1.params.bounds[1] == 0.1 and c1.params.bounds[4] == 0.88)
@@ -278,7 +290,7 @@ assert(cmd1[6] == "--" and cmd1[7] == scratch .. "/chat_home/.local/bin/opencode
 -- 5b: Focused on a pane whose <state_dir>/sock already exists -> auto-launches `open <state_dir>` in session.new_layer
 local existing_oc_sock_dir = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
 os.execute("mkdir -p '" .. existing_oc_sock_dir .. "' && : > '" .. existing_oc_sock_dir .. "/sock'")
-actions.rat_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
+actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
 local c2 = calls[#calls]
 assert(c2.method == "session.new_layer")
 local cmd2 = c2.params.layout.block.options.command
@@ -286,7 +298,7 @@ assert(cmd2[2] == "open" and cmd2[3] == existing_oc_sock_dir)
 
 -- 5c: Focused on a plain shell -> calls rex.ui.pick with existing sessions + running agent panes + new agent options
 next_pick = nil
-local cancel_res = actions.rat_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+local cancel_res = actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
 assert(cancel_res == nil, "cancel should return nil cleanly")
 assert(#pick_requests == 1)
 local items = pick_requests[1].items
@@ -304,7 +316,7 @@ assert(has_new_gem, "missing + New Gemini ACP Chat item in picker")
 
 -- Pick the running gemini pane with placement="split"
 next_pick = { id = "pane:block:gem" }
-actions.rat_chat.run({ session_id = "s1", block_id = "block:shell" }, { placement = "split" })
+actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, { placement = "split" })
 local c3 = calls[#calls]
 assert(c3.method == "session.new_split", "expected session.new_split when placement=split")
 assert(c3.params.layout.block.options.cwd == "/Users/test/repo-c")
