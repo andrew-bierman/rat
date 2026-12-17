@@ -241,6 +241,10 @@ rex = {
     if method == "session.view" then
       return view_tree, nil
     end
+    if method == "block.method" then
+      assert(params.flavor == "com.superlogical.terminal" and params.method == "process")
+      return block_procs[params.block_id], nil
+    end
     return { ok = true }, nil
   end,
   block = {

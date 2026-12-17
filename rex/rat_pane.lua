@@ -302,14 +302,29 @@ return function(options)
   end
 
   local function detect_pane_agent(session_id, block_id, proc_table)
-    if type(rex.block) ~= "table" or type(rex.block.call) ~= "function" then
-      return nil
+    local info = nil
+    if type(rex.call) == "function" then
+      local ok, res, call_err = pcall(rex.call, "block.method", {
+        session_id = session_id,
+        block_id = block_id,
+        flavor = "com.superlogical.terminal",
+        method = "process",
+        params = {},
+      })
+      if ok and not call_err and type(res) == "table" and (res.foreground ~= nil or res.child ~= nil or res.cwd ~= nil or res.home ~= nil) then
+        info = res
+      end
     end
-    local ok, info, call_err = pcall(rex.block.call, "com.superlogical.terminal", "process", {
-      session_id = session_id,
-      block_id = block_id,
-    })
-    if not ok or call_err or type(info) ~= "table" then
+    if not info and type(rex.block) == "table" and type(rex.block.call) == "function" then
+      local ok, res, call_err = pcall(rex.block.call, "com.superlogical.terminal", "process", {
+        session_id = session_id,
+        block_id = block_id,
+      })
+      if ok and not call_err and type(res) == "table" then
+        info = res
+      end
+    end
+    if type(info) ~= "table" then
       return nil
     end
 
