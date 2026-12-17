@@ -275,19 +275,41 @@ async function ensureOwnerReady(
 
   fs.mkdirSync(path.dirname(owner.stateDir), { recursive: true });
   const child = spawn(ownerBin, [owner.stateDir, "create", ...agentArgs], {
-    stdio: "ignore",
+    stdio: ["ignore", "ignore", "pipe"],
     detached: false,
+    env: {
+      ...process.env,
+      PATH: buildAugmentedPath(),
+    },
   });
 
   let spawnError: Error | null = null;
+  let exitedInfo: { code: number | null; signal: NodeJS.Signals | null } | null = null;
+  let stderrTail = "";
+  child.stderr?.on("data", (chunk: Buffer | string) => {
+    stderrTail += typeof chunk === "string" ? chunk : chunk.toString("utf8");
+    if (stderrTail.length > 4096) {
+      stderrTail = stderrTail.slice(-4096);
+    }
+  });
   child.once("error", (err) => {
     spawnError = err;
   });
+  child.once("exit", (code, signal) => {
+    exitedInfo = { code, signal };
+  });
 
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 25_000;
   while (Date.now() < deadline) {
     if (spawnError) {
       throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
+    }
+    if (exitedInfo) {
+      const info = exitedInfo as { code: number | null; signal: NodeJS.Signals | null };
+      const detail = stderrTail.trim() ? `: ${stderrTail.trim()}` : "";
+      throw new Error(
+        `${ownerBin} exited early (code=${info.code ?? "null"}, signal=${info.signal ?? "null"})${detail}`,
+      );
     }
     try {
       await owner.discover();
@@ -298,7 +320,8 @@ async function ensureOwnerReady(
   }
 
   child.kill("SIGTERM");
-  throw new Error(`Timed out waiting for ${ownerBin} at ${owner.socketPath}.`);
+  const tail = stderrTail.trim() ? ` (${stderrTail.trim()})` : "";
+  throw new Error(`Timed out waiting for ${ownerBin} at ${owner.socketPath}${tail}.`);
 }
 
 function isExecutableFile(filePath: string): boolean {
@@ -309,6 +332,27 @@ function isExecutableFile(filePath: string): boolean {
   } catch {
     return false;
   }
+}
+
+export function buildAugmentedPath(existingPath = process.env.PATH ?? ""): string {
+  const home = os.homedir();
+  const extraDirs = [
+    path.join(home, ".local", "bin"),
+    path.join(home, ".bun", "bin"),
+    path.join(home, ".opencode", "bin"),
+    path.join(home, ".local", "share", "mise", "shims"),
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+  ];
+  const seen = new Set<string>();
+  const dirs: string[] = [];
+  for (const dir of [...existingPath.split(path.delimiter), ...extraDirs]) {
+    if (dir && !seen.has(dir)) {
+      seen.add(dir);
+      dirs.push(dir);
+    }
+  }
+  return dirs.join(path.delimiter);
 }
 
 export function findJsRuntime(): string | null {
@@ -360,6 +404,7 @@ async function runPixelHost(bridgeUrl: string, transparent: boolean, theme?: str
 
   const env: Record<string, string | undefined> = {
     ...process.env,
+    PATH: buildAugmentedPath(),
     RAT_BRIDGE_URL: bridgeUrl,
     RAT_TRANSPARENT: transparent ? "1" : "0",
     ...(theme ? { RAT_THEME: theme } : {}),
