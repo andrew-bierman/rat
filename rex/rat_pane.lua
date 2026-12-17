@@ -455,7 +455,8 @@ return function(options)
     if action == "new" or action == "open" then
       local owner_bin = nil
       if type(options.owner) == "string" and options.owner ~= "" then
-        owner_bin = find_binary(expand_home(options.owner))
+        local expanded_owner = expand_home(options.owner)
+        owner_bin = find_binary(expanded_owner) or expanded_owner
       else
         owner_bin = find_binary("rat-rex-owner")
       end
