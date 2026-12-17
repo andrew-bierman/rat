@@ -129,7 +129,11 @@ return function(options)
     "ssh must be a boolean")
   if options.bin ~= nil then
     assert(type(options.bin) == "string" and options.bin ~= "",
-      "Set options.bin to a non-empty rat-chat path or binary name")
+      "Set options.bin to a non-empty rex-chat/rat-chat path or binary name")
+  end
+  if options.theme ~= nil then
+    assert(type(options.theme) == "string" and options.theme ~= "",
+      "Set options.theme to a non-empty theme name")
   end
 
   if renderer == "tui" or (renderer == "auto" and has_tui_config(options)) then
@@ -140,18 +144,19 @@ return function(options)
     if renderer == "tui" then
       return "tui", nil
     end
-    local bin = find_binary(options.bin or "rat-chat")
+    local bin = options.bin and find_binary(options.bin)
+      or (not options.bin and (find_binary("rex-chat") or find_binary("rat-chat")))
     if bin then
       return "pixel", bin
     end
     if renderer == "pixel" then
-      error("rat-chat binary not found; set options.bin or install rat-chat on PATH or .amber/bin", 0)
+      error("rex-chat/rat-chat binary not found; set options.bin or install rex-chat on PATH or .amber/bin", 0)
     end
     if has_tui_config(options) then
       validate_tui_options(options)
       return "tui", nil
     end
-    error("rat-chat binary not found and no legacy python/launcher/config fallback is configured", 0)
+    error("rex-chat/rat-chat binary not found and no legacy python/launcher/config fallback is configured", 0)
   end
 
   local function resolve_agent_command(agent_name)
@@ -335,6 +340,11 @@ return function(options)
       if options.transparent == true then
         command[#command + 1] = "--transparent"
       end
+      local theme = (args and type(args.theme) == "string" and args.theme ~= "") and args.theme or options.theme
+      if theme then
+        command[#command + 1] = "--theme"
+        command[#command + 1] = theme
+      end
       if action == "new" and type(agent_cmd) == "table" and #agent_cmd > 0 then
         command[#command + 1] = "--"
         for _, arg in ipairs(agent_cmd) do
@@ -394,6 +404,7 @@ return function(options)
       return launch(ctx, {
         state = args.state,
         placement = args.placement,
+        theme = args.theme,
         agent = agent_cmd,
         cwd = focused_cwd,
       }, action, true)
@@ -405,6 +416,7 @@ return function(options)
         return launch(ctx, {
           state = state_dir,
           placement = args.placement,
+          theme = args.theme,
           cwd = focused_cwd,
         }, "open", true)
       end
@@ -412,6 +424,7 @@ return function(options)
         return launch(ctx, {
           state = state_dir,
           placement = args.placement,
+          theme = args.theme,
           agent = focused_info.command,
           cwd = focused_cwd,
         }, "new", true)
@@ -516,23 +529,43 @@ return function(options)
     return launch(ctx, {
       state = target.state,
       placement = args.placement,
+      theme = args.theme,
       agent = target.agent,
       cwd = target.cwd,
     }, target.action, true)
   end
 
   rex.action {
-    name = "rat_pane_new", title = "Rat: New ACP Pane", args = { state = "string" },
+    name = "rex_chat",
+    title = "Chat: Open (Focused Pane or Pick)",
+    category = "Chat",
+    description = "Open Rex Chat for the focused TUI agent pane, or pick an existing session / agent.",
+    keywords = "rex chat ai agent acp rat claude codex gemini opencode",
+    args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
+    run = run_rat_chat,
+  }
+  rex.action {
+    name = "rat_pane_new",
+    title = "Rat: New ACP Pane",
+    category = "Chat",
+    keywords = "rex chat ai agent acp rat",
+    args = { state = "string", theme = "string?" },
     run = function(ctx, args) return launch(ctx, args, "new", false) end,
   }
   rex.action {
-    name = "rat_pane_open", title = "Rat: Reopen ACP Pane", args = { state = "string" },
+    name = "rat_pane_open",
+    title = "Rat: Reopen ACP Pane",
+    category = "Chat",
+    keywords = "rex chat ai agent acp rat",
+    args = { state = "string", theme = "string?" },
     run = function(ctx, args) return launch(ctx, args, "open", false) end,
   }
   rex.action {
     name = "rat_chat",
     title = "Rat: Open Chat (Focused Pane or Pick)",
-    args = { state = "string?", placement = "string?", pick = "boolean?" },
+    category = "Chat",
+    keywords = "rex chat ai agent acp rat",
+    args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
     run = run_rat_chat,
   }
 end
