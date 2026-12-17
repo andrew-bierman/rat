@@ -244,4 +244,20 @@ describe("compiled dist/rat-chat binary", () => {
     expect(parts.some((p) => p.endsWith("/.bun/bin"))).toBe(true);
     expect(parts.some((p) => p.endsWith("/.local/share/mise/shims"))).toBe(true);
   });
+
+  test("parseCliArgs parses --session-id for attach mode", async () => {
+    const { parseCliArgs } = await import("../src/cli");
+    const parsed = parseCliArgs([
+      "new",
+      "/tmp/rat-state",
+      "--session-id",
+      "ses_abc123",
+      "--",
+      "/usr/bin/agy",
+      "acp",
+    ]);
+    expect(parsed.command).toBe("new");
+    expect(parsed.sessionId).toBe("ses_abc123");
+    expect(parsed.agentArgs).toEqual(["/usr/bin/agy", "acp"]);
+  });
 });

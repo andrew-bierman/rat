@@ -121,6 +121,38 @@ impl<A: Acp> Session<A> {
         })
     }
 
+    /// Attach to an existing ACP session ID via session/resume or session/load.
+    pub fn attach(
+        path: &Path,
+        origin: RexOrigin,
+        mut agent: A,
+        acp_id: String,
+    ) -> Result<Self, Failure> {
+        if origin.fields().iter().any(|id| id.is_empty() || id.contains('\0'))
+            || acp_id.is_empty()
+            || acp_id.contains('\0')
+        {
+            return Err(Failure::InvalidField);
+        }
+        let mut journal = OpenOptions::new()
+            .append(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(path)?;
+        journal.try_lock().map_err(io::Error::from)?;
+        agent.restore_exact(&acp_id)?;
+        let [host, session, pane] = origin.fields();
+        append(&mut journal, &[FORMAT, host, session, pane, &acp_id])?;
+        Ok(Self {
+            agent,
+            journal,
+            origin,
+            acp_id,
+            turns: Vec::new(),
+            unresolved: false,
+        })
+    }
+
     pub fn reopen(path: &Path, origin: RexOrigin, mut agent: A) -> Result<Self, Failure> {
         let mut journal = OpenOptions::new().read(true).append(true).open(path)?;
         journal.try_lock().map_err(io::Error::from)?;

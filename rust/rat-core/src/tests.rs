@@ -161,3 +161,22 @@ fn legacy_and_rich_replies_share_one_journal_without_collisions() {
     assert_eq!(history[2].reply, "reply to three");
     assert_eq!(history[2].rich, None);
 }
+
+#[test]
+fn attach_restores_exact_session_id_and_writes_journal() {
+    let fixture = Fixture::new("attach");
+    let path = fixture.journal();
+    let fake = Fake::default();
+    let mut owner = Session::attach(&path, origin(), fake.clone(), ID.into()).unwrap();
+    assert_eq!(owner.binding(), (&origin(), ID));
+    owner.submit("hello").unwrap();
+    drop(owner);
+
+    let reopened = Session::reopen(&path, origin(), fake.clone()).unwrap();
+    assert_eq!(reopened.binding(), (&origin(), ID));
+    assert_eq!(reopened.replay(0).unwrap()[0].prompt, "hello");
+
+    let calls = fake.calls.lock().unwrap();
+    assert_eq!(calls.created, 0);
+    assert_eq!(calls.restores, [ID, ID]);
+}

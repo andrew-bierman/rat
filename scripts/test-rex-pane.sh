@@ -248,7 +248,7 @@ rex = {
     end
     if argv[1] and argv[1]:match("atuin$") and argv[2] == "threads" then
       return {
-        stdout = '[{"atuin_id":"01a284d6ecb6755db9c88174d6333ead","harness":"opencode","title":"Board Beads Ralph Review","cwd":"/Users/test/board-beads","message_count":2}]',
+        stdout = '[{"atuin_id":"01a284d6ecb6755db9c88174d6333ead","session_id":"ses_d7b29134effeC3iSNv0zxOEkbk","harness":"opencode","title":"Board Beads Ralph Review","cwd":"/Users/test/board-beads","message_count":2}]',
         status = 0,
       }, nil
     end
@@ -260,6 +260,7 @@ rex = {
         return {
           {
             atuin_id = "01a284d6ecb6755db9c88174d6333ead",
+            session_id = "ses_d7b29134effeC3iSNv0zxOEkbk",
             harness = "opencode",
             title = "Board Beads Ralph Review",
             cwd = "/Users/test/board-beads",
@@ -371,6 +372,15 @@ assert(has_new_pi, "missing + New Pi ACP Chat item in picker")
 assert(has_new_copilot, "missing + New Copilot ACP Chat item in picker")
 assert(not has_new_gem, "unexpected + New Gemini ACP Chat item in picker")
 assert(not has_uninstalled, "uninstalled built-in presets should not appear in picker")
+
+-- Pick an Atuin thread -> launches with --session-id
+next_pick = { id = "atuin:01a284d6ecb6755db9c88174d6333ead" }
+actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
+local c_atuin = calls[#calls].params.layout.block.options.command
+assert(c_atuin[6] == "--session-id" and c_atuin[7] == "ses_d7b29134effeC3iSNv0zxOEkbk",
+  "expected --session-id forwarded when picking Atuin thread")
+assert(c_atuin[8] == "--" and c_atuin[9] == scratch .. "/chat_home/.local/bin/opencode" and c_atuin[10] == "acp",
+  "expected opencode acp command after --session-id")
 
 -- Pick + New Antigravity (agy) ACP Chat -> launches mise shim agy acp
 next_pick = { id = "new:agy" }

@@ -526,6 +526,10 @@ return function(options)
       command[#command + 1] = "--theme"
       command[#command + 1] = theme
     end
+    if action == "new" and type(args.session_id) == "string" and args.session_id ~= "" then
+      command[#command + 1] = "--session-id"
+      command[#command + 1] = args.session_id
+    end
     if action == "new" and type(agent_cmd) == "table" and #agent_cmd > 0 then
       command[#command + 1] = "--"
       for _, arg in ipairs(agent_cmd) do
@@ -756,6 +760,7 @@ return function(options)
           state = t_state,
           agent = cmd,
           cwd = t.cwd,
+          session_id = t.session_id,
         }
       end
     end
@@ -784,6 +789,7 @@ return function(options)
       theme = args.theme,
       agent = target.agent,
       cwd = target.cwd,
+      session_id = target.session_id,
     }, target.action, true)
   end
 
