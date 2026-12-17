@@ -1,8 +1,10 @@
 #!/usr/bin/env bun
 import { execFileSync, spawn, spawnSync, type ChildProcess } from "node:child_process";
+import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { GENERATED_PIXEL_APP_CJS } from "./assets.generated";
 import { OwnerClient } from "./owner";
 import { startBridgeServer } from "./server";
 
@@ -243,7 +245,7 @@ function resolveElectronBinary(pixelPkgDir: string): string {
   return bin;
 }
 
-function resolvePixelAppEntry(): string {
+export function resolvePixelAppEntry(): string {
   const dirs = new Set<string>([path.dirname(process.execPath)]);
   try {
     dirs.add(path.dirname(fs.realpathSync(process.execPath)));
@@ -259,6 +261,21 @@ function resolvePixelAppEntry(): string {
       if (fs.existsSync(candidate)) return candidate;
     }
   }
+
+  if (GENERATED_PIXEL_APP_CJS.length > 0) {
+    const cacheHome = process.env.XDG_CACHE_HOME || path.join(os.homedir(), ".cache");
+    const cacheDir = path.join(cacheHome, "rex-chat");
+    fs.mkdirSync(cacheDir, { recursive: true });
+    const hash = crypto.createHash("sha256").update(GENERATED_PIXEL_APP_CJS).digest("hex").slice(0, 16);
+    const materialized = path.join(cacheDir, `pixel-app-${hash}.cjs`);
+    if (!fs.existsSync(materialized)) {
+      const tempPath = `${materialized}.${process.pid}.tmp`;
+      fs.writeFileSync(tempPath, GENERATED_PIXEL_APP_CJS, "utf8");
+      fs.renameSync(tempPath, materialized);
+    }
+    return materialized;
+  }
+
   throw new Error(
     "Could not find dist/pixel-app.cjs. Run `bun run build` in packages/rat-chat first.",
   );

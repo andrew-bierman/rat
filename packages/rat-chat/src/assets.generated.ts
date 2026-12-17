@@ -6,3 +6,5 @@ export interface EmbeddedAsset {
 }
 
 export const GENERATED_ASSETS: Record<string, EmbeddedAsset> = {};
+
+export const GENERATED_PIXEL_APP_CJS: string = "";
