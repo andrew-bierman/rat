@@ -1,0 +1,181 @@
+# Rex Chat Multi-Session HTTP + SSE API (`v1`)
+
+`rat-service` exposes a multi-session, host-level HTTP + Server-Sent Events (SSE) API for native clients such as **Canal AI** (macOS / iOS / iPadOS) over **Tailscale Serve** (`https://<host>.<tailnet>.ts.net`) or LAN HTTP/HTTPS, without requiring `AF_UNIX` sockets or spawning local binaries on the client.
+
+TypeScript types are defined in [`packages/rat-chat/src/service-types.ts`](../packages/rat-chat/src/service-types.ts) and [`packages/rat-chat/src/owner.ts`](../packages/rat-chat/src/owner.ts).
+
+---
+
+## 1. CLI & Transport
+
+```sh
+# Print or rotate the persistent host Bearer token & canal:// pairing URI
+rat-service token [--rotate] [--url https://my-mac.tailnet.ts.net]
+
+# Start the live multi-session host service (binds 127.0.0.1:7337 by default)
+rat-service start --port 7337 --public-url https://my-mac.tailnet.ts.net
+
+# Start deterministic synthetic demo mode (for App Review & offline UI tests)
+rat-service start --port 7337 --demo
+```
+
+### Tailscale Serve Setup
+
+Bind `rat-service` to loopback (`127.0.0.1:7337`) and expose valid HTTPS via Tailscale Serve:
+
+```sh
+rat-service start --port 7337 --public-url https://$(tailscale status --json | jq -r '.Self.DNSName' | sed 's/\.$//')
+tailscale serve --bg http://127.0.0.1:7337
+```
+
+---
+
+## 2. Authentication
+
+All `/v1/*` REST and SSE endpoints require:
+
+```http
+Authorization: Bearer <token>
+```
+
+- Verified using constant-time comparison (`crypto.timingSafeEqual`).
+- No cookies or browser session state are required (`URLSession`-friendly).
+- Token and `host_id` are persisted at `${XDG_DATA_HOME:-~/.local/share}/rat-chat/service.json` (`0600`).
+- Pairing URI format: `canal://connect?url=<urlencoded-base-url>&token=<urlencoded-token>`.
+- Missing or invalid credentials return `401 Unauthorized` with `{ "error": "..." }`.
+
+---
+
+## 3. Host & Session Discovery
+
+### `GET /v1/health`
+
+Returns host identity, Rex endpoint metadata, and server-configured agent presets (no executable paths are exposed).
+
+**Response `200 OK`:**
+
+```json
+{
+  "api_version": 1,
+  "host_id": "550e8400-e29b-41d4-a716-446655440000",
+  "hostname": "mac-studio.local",
+  "rex_endpoint": "local://mac-studio.local",
+  "presets": [
+    { "id": "claude", "label": "Claude Code" },
+    { "id": "codex", "label": "Codex" },
+    { "id": "agy", "label": "Antigravity (agy)" }
+  ],
+  "demo": false
+}
+```
+
+### `GET /v1/sessions`
+
+Discovers all active and recent Rex chat sessions on the host.
+
+**Response `200 OK`:**
+
+```json
+{
+  "sessions": [
+    {
+      "id": "chat-a1b2c3d4",
+      "name": "Claude Code",
+      "cwd": "/Users/andrew/Code/canal",
+      "acp_session_id": "acp-123",
+      "status": "Ready",
+      "blocked": false,
+      "pending_permissions": 0,
+      "last_activity_at": "2026-12-16T21:00:00.000Z",
+      "preview": "Everything is healthy and ready for the next turn.",
+      "active": true,
+      "location": {
+        "endpoint": "http://127.0.0.1:7337",
+        "host_id": "550e8400-e29b-41d4-a716-446655440000",
+        "session_id": "rex-session-1",
+        "block_id": "rex-block-1"
+      }
+    }
+  ]
+}
+```
+
+### `POST /v1/sessions`
+
+Creates a new Rex chat session from a **server-configured preset** (`preset_id`). Client-supplied `command` or `bin` fields are rejected with `400 Bad Request`.
+
+**Request Body:**
+
+```json
+{
+  "preset_id": "claude",
+  "cwd": "/Users/andrew/Code/canal",
+  "name": "Canal Refactor"
+}
+```
+
+**Response `201 Created`:**
+
+```json
+{
+  "session": { "...": "SessionSummary" },
+  "state": { "...": "ChatStateSnapshot" }
+}
+```
+
+### `GET /v1/events` *(Host-level SSE)*
+
+Streams lightweight session-list updates (`text/event-stream`) with `: keepalive` comments every 15s:
+
+- `event: session_created` — `data: { "type": "session_created", "session": SessionSummary }`
+- `event: session_updated` — `data: { "type": "session_updated", "session": SessionSummary }`
+- `event: permission_requested` — `data: { "type": "permission_requested", "session": SessionSummary, "permission": { "turn_id": "...", "permission_id": 1, "title": "..." } }`
+
+---
+
+## 4. Per-Session State, Streaming & Controls
+
+All per-session endpoints preserve the `ChatStateSnapshot` schema and optimistic `revision` concurrency model:
+
+```json
+{
+  "session": "acp-123",
+  "capabilities": { "image": true, "embeddedContext": true },
+  "status": "Ready",
+  "blocked": false,
+  "history": [{ "prompt": "...", "reply": "..." }],
+  "pending": null,
+  "pending_files": 0,
+  "turn": {
+    "id": "turn-1",
+    "active": true,
+    "stopping": false,
+    "stop_reason": null,
+    "error": null,
+    "cursor": 2,
+    "dropped": false,
+    "events": [{ "kind": "assistant_text", "text": "..." }],
+    "permissions": []
+  },
+  "offers": [
+    {
+      "turn_id": "turn-1",
+      "permission_id": 1,
+      "option_id": "allow_once",
+      "label": "Allow once",
+      "kind": "allow_once",
+      "title": "Run tests: bun test"
+    }
+  ],
+  "revision": 3,
+  "submission": "complete"
+}
+```
+
+| Endpoint | Request Body | Responses |
+| --- | --- | --- |
+| `GET /v1/sessions/:id/state` | — | `200` `ChatStateSnapshot`, `404`, `503` |
+| `GET /v1/sessions/:id/events` | — | `200` SSE (`event: state` + `: keepalive` every 15s), `404` |
+| `POST /v1/sessions/:id/send` | `{ "text": "...", "attachments": [...], "revision": 3 }` *(optional `revision`)* | `202` `ChatStateSnapshot`, `400`, `409`, `503` |
+| `POST /v1/sessions/:id/permission` | `{ "turn_id": "...", "permission_id": 1, "option_id": "allow_once", "revision": 4 }` | `202` `ChatStateSnapshot`, `400`, `409` (stale revision / expired turn / invalid offer), `503` |
+| `POST /v1/sessions/:id/stop` | `{ "turn_id": "...", "revision": 4 }` | `202` `ChatStateSnapshot`, `400`, `409` (stale revision / expired turn), `503` |

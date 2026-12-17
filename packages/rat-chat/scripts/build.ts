@@ -81,14 +81,14 @@ async function buildPixelApp(): Promise<void> {
   console.log("Built dist/pixel-app.js");
 }
 
-async function buildStandaloneCli(): Promise<void> {
-  const outfile = path.join(DIST_DIR, "rat-chat");
+async function buildStandaloneCli(entryRel: string, binName: string): Promise<void> {
+  const outfile = path.join(DIST_DIR, binName);
   const proc = Bun.spawn(
     [
       process.execPath,
       "build",
       "--compile",
-      path.join(ROOT, "src/cli.ts"),
+      path.join(ROOT, entryRel),
       "--outfile",
       outfile,
     ],
@@ -102,7 +102,7 @@ async function buildStandaloneCli(): Promise<void> {
   if (code !== 0) {
     throw new Error(`bun build --compile exited with code ${code}`);
   }
-  console.log("Compiled dist/rat-chat");
+  console.log(`Compiled dist/${binName}`);
 }
 
 function writeAssetStub(): void {
@@ -122,7 +122,8 @@ async function main(): Promise<void> {
   generateAssets();
   try {
     await buildPixelApp();
-    await buildStandaloneCli();
+    await buildStandaloneCli("src/cli.ts", "rat-chat");
+    await buildStandaloneCli("src/service-cli.ts", "rat-service");
   } finally {
     writeAssetStub();
   }

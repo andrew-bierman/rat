@@ -1,0 +1,485 @@
+import { OwnerClient, OwnerError, type DiscoverResult, type ReplayTurn, type TurnSnapshot } from "./owner";
+import type { ChatStateSnapshot, OfferItem } from "./server";
+import type { HostSseEvent, SessionLocation, SessionSummary } from "./service-types";
+
+export const PERMISSION_LABELS: Record<string, string> = {
+  allow_once: "Allow once",
+  allow_always: "Always allow",
+  reject_once: "Reject once",
+  reject_always: "Always reject",
+};
+
+export const PRE_SEND_ERRORS = new Set([
+  "Invalid ACP attachment",
+  "Invalid ACP prompt",
+  "Agent does not support embedded file context",
+  "Agent does not support prompt images",
+]);
+
+export function buildOffers(turn: TurnSnapshot | null): OfferItem[] {
+  if (!turn || !turn.active || turn.stopping) return [];
+  const offers: OfferItem[] = [];
+  for (const perm of turn.permissions ?? []) {
+    const title = perm.tool_call?.title ?? "Tool permission";
+    for (const opt of perm.options ?? []) {
+      const label = PERMISSION_LABELS[opt.kind] ?? opt.name ?? opt.kind;
+      offers.push({
+        turn_id: turn.id,
+        permission_id: perm.permission_id,
+        option_id: opt.optionId,
+        label,
+        kind: opt.kind,
+        title,
+      });
+    }
+  }
+  return offers;
+}
+
+export function stateSignature(snap: ChatStateSnapshot): string {
+  const turnKey = snap.turn
+    ? `${snap.turn.id}:${snap.turn.active}:${snap.turn.stopping}:${snap.turn.cursor}:${snap.turn.stop_reason ?? ""}:${snap.turn.error ?? ""}:${snap.turn.events?.length ?? 0}`
+    : "null";
+  const offerKey = snap.offers.map((o) => `${o.turn_id}:${o.permission_id}:${o.option_id}`).join(",");
+  return `${snap.revision}|${snap.status}|${snap.blocked}|${snap.pending ?? ""}|${snap.pending_files}|${snap.submission ?? ""}|${snap.history.length}|${turnKey}|${offerKey}`;
+}
+
+export function truncatePreview(text: string, maxLen = 120): string {
+  const compact = text.replace(/\s+/g, " ").trim();
+  if (compact.length <= maxLen) return compact;
+  return compact.slice(0, maxLen - 1) + "…";
+}
+
+export function extractPreview(history: ReplayTurn[], turn: TurnSnapshot | null, pending: string | null): string {
+  if (pending && pending.trim().length > 0) {
+    return truncatePreview(pending);
+  }
+  if (turn && Array.isArray(turn.events)) {
+    const chunks = turn.events
+      .filter((e) => e.kind === "assistant_text" && typeof e.text === "string")
+      .map((e) => e.text ?? "");
+    const joined = chunks.join("");
+    if (joined.trim().length > 0) {
+      return truncatePreview(joined);
+    }
+  }
+  if (history.length > 0) {
+    const last = history[history.length - 1];
+    if (last?.reply && last.reply.trim().length > 0) {
+      return truncatePreview(last.reply);
+    }
+    if (last?.prompt && last.prompt.trim().length > 0) {
+      return truncatePreview(last.prompt);
+    }
+  }
+  return "";
+}
+
+export interface SessionActionResult {
+  status: number;
+  body: unknown;
+}
+
+export interface SessionController {
+  readonly id: string;
+  readonly name: string;
+  readonly cwd?: string;
+  readonly active: boolean;
+  sync(): Promise<void>;
+  snapshot(): ChatStateSnapshot;
+  summary(location: SessionLocation): SessionSummary;
+  send(payload: Record<string, unknown>): Promise<SessionActionResult>;
+  permission(payload: Record<string, unknown>): Promise<SessionActionResult>;
+  stop(payload: Record<string, unknown>): Promise<SessionActionResult>;
+  subscribe(fn: () => void): () => void;
+  dispose(): void;
+}
+
+export interface OwnerSessionControllerOptions {
+  id: string;
+  name?: string;
+  cwd?: string;
+  owner: OwnerClient;
+  hostLocation: SessionLocation;
+  onHostEvent?: (event: HostSseEvent) => void;
+}
+
+export class OwnerSessionController implements SessionController {
+  public readonly id: string;
+  public readonly name: string;
+  public readonly cwd?: string;
+  private readonly owner: OwnerClient;
+  private readonly hostLocation: SessionLocation;
+  private readonly onHostEvent?: (event: HostSseEvent) => void;
+
+  private discovery: DiscoverResult = { acp_session_id: "" };
+  private history: ReplayTurn[] = [];
+  private historyCursor = 0;
+  private turn: TurnSnapshot | null = null;
+  private status = "Ready";
+  private blocked = false;
+  private pending: string | null = null;
+  private pendingFiles = 0;
+  private revision = 0;
+  private submission: ChatStateSnapshot["submission"] = null;
+  private replayNeeded = true;
+  private lastActivityAt = new Date().toISOString();
+  private activeFlag = true;
+  private readonly controlsSent = new Set<string>();
+  private readonly listeners = new Set<() => void>();
+  private readonly notifiedPermissions = new Set<string>();
+  private lastSummaryKey = "";
+  private syncInFlight: Promise<void> | null = null;
+
+  constructor(options: OwnerSessionControllerOptions) {
+    this.id = options.id;
+    this.name = options.name ?? options.id;
+    this.cwd = options.cwd;
+    this.owner = options.owner;
+    this.hostLocation = options.hostLocation;
+    this.onHostEvent = options.onHostEvent;
+  }
+
+  public get active(): boolean {
+    return this.activeFlag;
+  }
+
+  private touch(): void {
+    this.lastActivityAt = new Date().toISOString();
+  }
+
+  private notifyListeners(): void {
+    for (const fn of this.listeners) {
+      fn();
+    }
+    this.emitHostChanges();
+  }
+
+  private emitHostChanges(): void {
+    if (!this.onHostEvent) return;
+    const summary = this.summary(this.hostLocation);
+    const key = `${summary.status}|${summary.blocked}|${summary.pending_permissions}|${summary.preview}|${summary.active}`;
+    if (key !== this.lastSummaryKey) {
+      this.lastSummaryKey = key;
+      this.onHostEvent({ type: "session_updated", session: summary });
+    }
+    if (this.turn && this.turn.active && !this.turn.stopping) {
+      for (const perm of this.turn.permissions ?? []) {
+        const permKey = `${this.turn.id}:${perm.permission_id}`;
+        if (!this.notifiedPermissions.has(permKey)) {
+          this.notifiedPermissions.add(permKey);
+          this.onHostEvent({
+            type: "permission_requested",
+            session: summary,
+            permission: {
+              turn_id: this.turn.id,
+              permission_id: perm.permission_id,
+              title: perm.tool_call?.title ?? "Tool permission",
+            },
+          });
+        }
+      }
+    }
+  }
+
+  public async init(): Promise<void> {
+    this.discovery = await this.owner.discover();
+    this.activeFlag = true;
+    await this.sync().catch(() => {});
+    this.emitHostChanges();
+  }
+
+  public snapshot(): ChatStateSnapshot {
+    return {
+      session: this.discovery.acp_session_id ?? "",
+      capabilities: this.discovery.prompt_capabilities ?? {},
+      status: this.status,
+      blocked: this.blocked,
+      history: this.history,
+      pending: this.pending,
+      pending_files: this.pending !== null ? this.pendingFiles : 0,
+      turn: this.turn,
+      offers: buildOffers(this.turn),
+      revision: this.revision,
+      submission: this.submission,
+    };
+  }
+
+  public summary(location: SessionLocation): SessionSummary {
+    const rex = this.discovery.rex;
+    return {
+      id: this.id,
+      name: this.name,
+      ...(this.cwd ? { cwd: this.cwd } : {}),
+      acp_session_id: this.discovery.acp_session_id ?? "",
+      status: this.status,
+      blocked: this.blocked,
+      pending_permissions: this.turn && this.turn.active && !this.turn.stopping ? (this.turn.permissions?.length ?? 0) : 0,
+      last_activity_at: this.lastActivityAt,
+      preview: extractPreview(this.history, this.turn, this.pending),
+      active: this.activeFlag,
+      location: {
+        endpoint: location.endpoint,
+        host_id: location.host_id,
+        ...(rex?.session_id ? { session_id: rex.session_id } : {}),
+        ...(rex?.block_id ? { block_id: rex.block_id } : {}),
+      },
+    };
+  }
+
+  public async sync(): Promise<void> {
+    if (this.syncInFlight) return this.syncInFlight;
+    this.syncInFlight = (async () => {
+      try {
+        if (!this.discovery.acp_session_id) {
+          this.discovery = await this.owner.discover();
+        }
+        const previous = this.turn;
+        const eventsRes = await this.owner.events(undefined, 0);
+        const nextTurn = eventsRes.turn;
+        const beforeKey = previous ? `${previous.id}:${previous.active}:${previous.events?.length ?? 0}:${previous.permissions?.length ?? 0}` : "null";
+        const afterKey = nextTurn ? `${nextTurn.id}:${nextTurn.active}:${nextTurn.events?.length ?? 0}:${nextTurn.permissions?.length ?? 0}` : "null";
+        this.turn = nextTurn;
+        this.activeFlag = true;
+
+        if ((previous?.id ?? null) !== (nextTurn?.id ?? null) || (previous?.active ?? false) !== (nextTurn?.active ?? false)) {
+          this.replayNeeded = true;
+          if (nextTurn?.stop_reason === "cancelled") {
+            this.status = "Stopped";
+          }
+        }
+        if (beforeKey !== afterKey) {
+          this.touch();
+        }
+
+        if (this.replayNeeded && this.pending === null && !(this.turn && this.turn.active)) {
+          let more = true;
+          while (more) {
+            const replay = await this.owner.replay(this.historyCursor);
+            const turns = Array.isArray(replay.turns) ? replay.turns : [];
+            if (replay.cursor !== this.historyCursor + turns.length) {
+              throw new OwnerError("Invalid replay cursor from owner.", "protocol");
+            }
+            if (turns.length > 0) {
+              this.history = [...this.history, ...turns];
+              this.touch();
+            }
+            this.historyCursor = replay.cursor;
+            more = Boolean(replay.more);
+          }
+          this.replayNeeded = false;
+        }
+        this.emitHostChanges();
+      } catch (err) {
+        if (err instanceof OwnerError && err.code === "transport") {
+          this.activeFlag = false;
+          this.emitHostChanges();
+        }
+        throw err;
+      } finally {
+        this.syncInFlight = null;
+      }
+    })();
+    return this.syncInFlight;
+  }
+
+  public async send(payload: Record<string, unknown>): Promise<SessionActionResult> {
+    if (
+      payload.revision !== undefined &&
+      (typeof payload.revision !== "number" || !Number.isInteger(payload.revision) || payload.revision !== this.revision)
+    ) {
+      return { status: 409, body: { error: "The view changed. Check the chat before trying again." } };
+    }
+
+    const text = payload.text;
+    const attachments = payload.attachments;
+    if (typeof text !== "string" || text.includes("\0")) {
+      return { status: 400, body: { error: "Invalid message text." } };
+    }
+    if (attachments !== undefined && !Array.isArray(attachments)) {
+      return { status: 400, body: { error: "Attachments must be an array." } };
+    }
+    const attachmentList = attachments ?? [];
+    if (attachmentList.length > 8) {
+      return { status: 400, body: { error: "Attach at most 8 items." } };
+    }
+    for (const item of attachmentList) {
+      if (!item || typeof item !== "object" || Array.isArray(item)) {
+        return { status: 400, body: { error: "Invalid attachment item." } };
+      }
+    }
+    if (text.trim().length === 0 && attachmentList.length === 0) {
+      return { status: 400, body: { error: "Enter a message or attach a file." } };
+    }
+
+    try {
+      await this.sync();
+    } catch {
+      return { status: 503, body: { error: "Owner unavailable." } };
+    }
+
+    if (this.blocked || this.pending !== null || (this.turn && this.turn.active)) {
+      return { status: 409, body: { error: "The owner is busy or the previous send is unconfirmed." } };
+    }
+
+    this.pending = text;
+    this.pendingFiles = attachmentList.length;
+    this.submission = null;
+    this.status = "Sending…";
+    this.revision += 1;
+    this.touch();
+    this.notifyListeners();
+
+    void this.owner
+      .submit(text, attachmentList.length > 0 ? attachmentList : undefined)
+      .then(
+        async (envelope) => {
+          this.pending = null;
+          this.pendingFiles = 0;
+          this.replayNeeded = true;
+          if (envelope.result && typeof envelope.result.cursor === "number") {
+            this.submission = "complete";
+            this.status = "Turn complete";
+          } else if (envelope.error === "ACP turn cancelled") {
+            this.submission = "stopped";
+            this.status = "Stopped";
+          } else if (typeof envelope.error === "string" && PRE_SEND_ERRORS.has(envelope.error)) {
+            this.submission = "rejected";
+            this.status = envelope.error;
+          } else {
+            this.submission = "uncertain";
+            this.blocked = true;
+            this.status = "Send unconfirmed. Check replay before reopening to send.";
+          }
+          this.revision += 1;
+          this.touch();
+          await this.sync().catch(() => {});
+          this.notifyListeners();
+        },
+        async () => {
+          this.pending = null;
+          this.pendingFiles = 0;
+          this.replayNeeded = true;
+          this.submission = "uncertain";
+          this.blocked = true;
+          this.status = "Send unconfirmed. Check replay before reopening to send.";
+          this.revision += 1;
+          this.touch();
+          await this.sync().catch(() => {});
+          this.notifyListeners();
+        },
+      );
+
+    return { status: 202, body: this.snapshot() };
+  }
+
+  public async permission(payload: Record<string, unknown>): Promise<SessionActionResult> {
+    if (typeof payload.revision !== "number" || !Number.isInteger(payload.revision) || payload.revision !== this.revision) {
+      return { status: 409, body: { error: "The view changed. Check the chat before trying again." } };
+    }
+
+    const turnId = payload.turn_id;
+    const permissionId = payload.permission_id;
+    const optionId = payload.option_id;
+    if (
+      typeof turnId !== "string" ||
+      typeof permissionId !== "number" ||
+      !Number.isInteger(permissionId) ||
+      typeof optionId !== "string"
+    ) {
+      return { status: 400, body: { error: "Invalid permission payload." } };
+    }
+
+    try {
+      await this.sync();
+    } catch {
+      return { status: 503, body: { error: "Owner unavailable." } };
+    }
+
+    if (!this.turn || !this.turn.active || this.turn.stopping || this.turn.id !== turnId) {
+      return { status: 409, body: { error: "That turn is no longer active." } };
+    }
+
+    const offers = buildOffers(this.turn);
+    const validOffer = offers.find(
+      (o) => o.turn_id === turnId && o.permission_id === permissionId && o.option_id === optionId,
+    );
+    if (!validOffer) {
+      return { status: 409, body: { error: "That permission option is no longer offered." } };
+    }
+
+    const controlKey = `${turnId}:${permissionId}`;
+    if (this.controlsSent.has(controlKey)) {
+      return { status: 409, body: { error: "That action was already attempted." } };
+    }
+    this.controlsSent.add(controlKey);
+
+    try {
+      const envelope = await this.owner.selectPermission(turnId, permissionId, optionId);
+      if (envelope.result?.queued) {
+        this.status = "Permission response queued";
+      } else {
+        this.status = "Action unconfirmed. Wait for the owner update.";
+      }
+    } catch {
+      this.status = "Action unconfirmed. Wait for the owner update.";
+    }
+    this.revision += 1;
+    this.touch();
+    this.notifyListeners();
+    return { status: 202, body: this.snapshot() };
+  }
+
+  public async stop(payload: Record<string, unknown>): Promise<SessionActionResult> {
+    if (typeof payload.revision !== "number" || !Number.isInteger(payload.revision) || payload.revision !== this.revision) {
+      return { status: 409, body: { error: "The view changed. Check the chat before trying again." } };
+    }
+
+    const turnId = payload.turn_id;
+    if (typeof turnId !== "string" || !turnId) {
+      return { status: 400, body: { error: "Invalid turn_id." } };
+    }
+
+    try {
+      await this.sync();
+    } catch {
+      return { status: 503, body: { error: "Owner unavailable." } };
+    }
+
+    if (!this.turn || !this.turn.active || this.turn.stopping || this.turn.id !== turnId) {
+      return { status: 409, body: { error: "That turn is no longer active." } };
+    }
+
+    const controlKey = `${turnId}:stop`;
+    if (this.controlsSent.has(controlKey)) {
+      return { status: 409, body: { error: "That action was already attempted." } };
+    }
+    this.controlsSent.add(controlKey);
+
+    try {
+      const envelope = await this.owner.stop(turnId);
+      if (envelope.result?.queued) {
+        this.status = "Stop requested";
+      } else {
+        this.status = "Action unconfirmed. Wait for the owner update.";
+      }
+    } catch {
+      this.status = "Action unconfirmed. Wait for the owner update.";
+    }
+    this.revision += 1;
+    this.touch();
+    this.notifyListeners();
+    return { status: 202, body: this.snapshot() };
+  }
+
+  public subscribe(fn: () => void): () => void {
+    this.listeners.add(fn);
+    return () => {
+      this.listeners.delete(fn);
+    };
+  }
+
+  public dispose(): void {
+    this.listeners.clear();
+  }
+}

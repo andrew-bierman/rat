@@ -49,6 +49,21 @@ Click **New Conversation** or press **⌘N**. Rex starts the agent in its own se
 
 For a Swift-only development bundle, use `./scripts/setup.sh`. The [legacy Codex bridge](docs/LEGACY-CODEX.md) is an optional path for an existing Codex pane.
 
+## Multi-Session Network Service (`rat-service` + Tailscale Serve)
+
+For remote native clients (such as Canal AI on macOS and iOS/iPadOS), `rat-service` exposes a multi-session `/v1/*` HTTP + SSE API with persistent Bearer token auth and `--demo` mode:
+
+```sh
+# Print persistent host token & canal:// pairing URI
+bun run --cwd packages/rat-chat src/service-cli.ts token --url https://<host>.<tailnet>.ts.net
+
+# Start on loopback and expose over HTTPS via Tailscale Serve
+bun run --cwd packages/rat-chat src/service-cli.ts start --port 7337
+tailscale serve --bg http://127.0.0.1:7337
+```
+
+See [docs/HTTP-API.md](docs/HTTP-API.md) for the full v1 API specification.
+
 ## Cross-OS terminal-browser (`experiments/kittybrowser/` + `rat-rex-owner`)
 
 On **Linux** and **macOS**, you can pair the standalone Rust ACP owner (`rat-rex-owner`) with the Python presenters in [`experiments/kittybrowser/`](experiments/kittybrowser/README.md).

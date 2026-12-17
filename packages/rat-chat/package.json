@@ -4,7 +4,8 @@
   "private": true,
   "type": "module",
   "bin": {
-    "rat-chat": "./dist/rat-chat"
+    "rat-chat": "./dist/rat-chat",
+    "rat-service": "./dist/rat-service"
   },
   "scripts": {
     "build": "bun run scripts/build.ts",
