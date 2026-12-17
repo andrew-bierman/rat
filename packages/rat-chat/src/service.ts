@@ -304,7 +304,7 @@ export async function startChatService(options: ChatServiceOptions = {}): Promis
       return;
     }
     fs.mkdirSync(params.stateDir, { recursive: true, mode: 0o700 });
-    const args = ["--state-dir", params.stateDir, "--", ...params.preset.command];
+    const args = [params.stateDir, "create", ...params.preset.command];
     const child = spawn(ownerBin, args, {
       cwd: params.cwd ?? params.preset.default_cwd ?? os.homedir(),
       detached: true,
