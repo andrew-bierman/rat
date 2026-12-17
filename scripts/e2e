@@ -5,6 +5,15 @@ cd "$(dirname "$0")/.."
 export TMPDIR="${XDG_CACHE_HOME:-$HOME/.cache}/rat-e2e"
 mkdir -p "$TMPDIR"
 export CARGO_TARGET_DIR="$PWD/rust/rat-core/target"
+python3 -I - <<'PY'
+from pathlib import Path
+import re
+wf = Path(".github/workflows/release.yml").read_text(encoding="utf-8")
+assert '--repo "$GITHUB_REPOSITORY"' in wf, "release.yml must pass --repo \"$GITHUB_REPOSITORY\" to gh release create"
+cargo = Path("rust/rat-core/Cargo.toml").read_text(encoding="utf-8")
+m = re.search(r'^version\s*=\s*"(\d+\.\d+\.\d+)"', cargo, re.MULTILINE)
+assert m and m.group(1) != "0.1.0", f"rat-core Cargo.toml version drifted: {m and m.group(1)!r}"
+PY
 if command -v rex >/dev/null 2>&1; then
     rex version
     amber_tmp="$(mktemp -d "$TMPDIR/amber-e2e.XXXXXX")"

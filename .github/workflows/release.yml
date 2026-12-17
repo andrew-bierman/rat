@@ -209,6 +209,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release create "$GITHUB_REF_NAME" \
+            --repo "$GITHUB_REPOSITORY" \
             release-assets/Rat.zip \
             release-assets/Rat.zip.sha256 \
             release-assets/rat-rex-owner-darwin-arm64.tar.gz \
