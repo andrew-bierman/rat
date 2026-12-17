@@ -523,7 +523,7 @@ mod.setup({
     }
 
     // H6 & R4 (#67): Close the Rex chat block and confirm rat-rex-owner stays alive!
-    rexCli(rexBin, serverEndpoint, ["kill", chatBlockId], rexEnv, true);
+    rexCli(rexBin, serverEndpoint, ["block", "close", chatBlockId], rexEnv, true);
     await sleep(500);
     const stillAlive = spawnSync(ownerBin, [stateDir, "discover"], { env: rexEnv, encoding: "utf8" });
     assert.equal(stillAlive.status, 0, `R4 (#67): owner must stay alive after chat block closes:\n${stillAlive.stderr}`);
@@ -581,7 +581,7 @@ mod.setup({
     } finally {
       resumedServe.kill("SIGTERM");
       await new Promise((r) => resumedServe.once("exit", r));
-      rexCli(rexBin, serverEndpoint, ["kill", reopenBlockId], rexEnv, true);
+      rexCli(rexBin, serverEndpoint, ["block", "close", reopenBlockId], rexEnv, true);
       try {
         execFileSync("pkill", ["-f", `${stateDir} resume`], { stdio: "ignore" });
       } catch {

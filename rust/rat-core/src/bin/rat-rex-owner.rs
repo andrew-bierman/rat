@@ -59,7 +59,7 @@ impl Location {
             }
             None => {
                 let mut cmd = Command::new("rex");
-                cmd.args(["--autostart=false", "--timeout", "10s"]);
+                cmd.args(["--autostart=false", "--timeout", "3s"]);
                 cmd
             }
         };
@@ -101,7 +101,7 @@ impl Location {
 
 fn rex(endpoint: &str) -> Command {
     let mut command = Command::new("rex");
-    command.args(["--autostart=false", "--timeout", "10s", "-S", endpoint]);
+    command.args(["--autostart=false", "--timeout", "3s", "-S", endpoint]);
     command
 }
 
