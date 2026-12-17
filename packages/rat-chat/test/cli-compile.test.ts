@@ -233,4 +233,15 @@ describe("compiled dist/rat-chat binary", () => {
     expect(electronCode).toBe(0);
     expect(electronOut).toContain("PIXEL_STARTED");
   });
+
+  test("buildAugmentedPath appends Homebrew, bun, and mise shims to minimal launchd PATH", async () => {
+    const { buildAugmentedPath } = await import("../src/cli");
+    const result = buildAugmentedPath("/usr/bin:/bin");
+    const parts = result.split(path.delimiter);
+    expect(parts.slice(0, 2)).toEqual(["/usr/bin", "/bin"]);
+    expect(parts).toContain("/opt/homebrew/bin");
+    expect(parts).toContain("/usr/local/bin");
+    expect(parts.some((p) => p.endsWith("/.bun/bin"))).toBe(true);
+    expect(parts.some((p) => p.endsWith("/.local/share/mise/shims"))).toBe(true);
+  });
 });
