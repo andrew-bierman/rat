@@ -97,6 +97,7 @@ local RECOGNIZED_AGENTS = {
   gemini = true,
   claude = true,
   codex = true,
+  pi = true,
 }
 
 return function(options)
@@ -149,6 +150,12 @@ return function(options)
       end
     elseif agent_name == "codex" then
       local bin = find_binary("codex-acp")
+      if bin then return { bin } end
+      if type(options.agent) == "table" and #options.agent > 0 then
+        return options.agent
+      end
+    elseif agent_name == "pi" then
+      local bin = find_binary("pi-acp")
       if bin then return { bin } end
       if type(options.agent) == "table" and #options.agent > 0 then
         return options.agent
@@ -329,7 +336,7 @@ return function(options)
       block_options.cwd = args.cwd
     end
     local layout = { block = {
-      flavor = "com.superlogical.terminal.shell", label = "Rat ACP",
+      flavor = "com.superlogical.terminal.shell", label = "Rex Chat",
       options = block_options,
     } }
 
@@ -438,10 +445,10 @@ return function(options)
     end
 
     local new_presets = {
-      { key = "opencode", title = "+ New OpenCode ACP Chat" },
-      { key = "gemini", title = "+ New Gemini ACP Chat" },
       { key = "claude", title = "+ New Claude ACP Chat", bin = "claude-agent-acp" },
       { key = "codex", title = "+ New Codex ACP Chat", bin = "codex-acp" },
+      { key = "pi", title = "+ New Pi ACP Chat", bin = "pi-acp" },
+      { key = "opencode", title = "+ New OpenCode ACP Chat" },
     }
     for _, preset in ipairs(new_presets) do
       local cmd = preset.bin and (function()
@@ -493,7 +500,7 @@ return function(options)
       error("rex.ui.pick is not available", 0)
     end
     local chosen = rex.ui.pick {
-      title = "Rat Chat",
+      title = "Rex Chat",
       placeholder = "Search sessions, agent panes, or start new…",
       items = items,
     }
@@ -521,7 +528,7 @@ return function(options)
     title = "Chat: Open (Focused Pane or Pick)",
     category = "Chat",
     description = "Open Rex Chat for the focused TUI agent pane, or pick an existing session / agent.",
-    keywords = "rex chat ai agent acp rat claude codex gemini opencode",
+    keywords = "rex chat ai agent acp claude codex pi opencode",
     args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
     run = run_rex_chat,
   }

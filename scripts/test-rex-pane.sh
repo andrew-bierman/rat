@@ -162,6 +162,7 @@ EOF
 chmod +x "$scratch/chat_home/.local/bin/opencode"
 cp "$scratch/path_bin/rat-chat" "$scratch/chat_home/.local/bin/rat-rex-owner"
 cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/gemini"
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/pi-acp"
 : > "$scratch/xdg_data/rat-chat/sessions/existing_session/sock"
 
 env -i \
@@ -255,8 +256,9 @@ next_pick = nil
 local cancel_res = actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
 assert(cancel_res == nil, "cancel should return nil cleanly")
 assert(#pick_requests == 1)
+assert(pick_requests[1].title == "Rex Chat", "expected picker title Rex Chat")
 local items = pick_requests[1].items
-local has_attach, has_pane, has_new_oc, has_new_gem = false, false, false, false
+local has_attach, has_pane, has_new_oc, has_new_pi, has_new_gem = false, false, false, false, false
 for _, item in ipairs(items) do
   assert(type(item.title) == "string" and item.title ~= "", "picker item missing title")
   assert(item.label == nil, "picker item should not use legacy label field")
@@ -276,15 +278,19 @@ for _, item in ipairs(items) do
     assert(item.title == "+ New OpenCode ACP Chat")
     has_new_oc = true
   end
+  if item.id == "new:pi" then
+    assert(item.title == "+ New Pi ACP Chat")
+    has_new_pi = true
+  end
   if item.id == "new:gemini" then
-    assert(item.title == "+ New Gemini ACP Chat")
     has_new_gem = true
   end
 end
 assert(has_attach, "missing attach item in picker")
 assert(has_pane, "missing running agent pane item in picker")
 assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
-assert(has_new_gem, "missing + New Gemini ACP Chat item in picker")
+assert(has_new_pi, "missing + New Pi ACP Chat item in picker")
+assert(not has_new_gem, "unexpected + New Gemini ACP Chat item in picker")
 
 -- Pick the running gemini pane with placement="split"
 next_pick = { id = "pane:block:gem" }
