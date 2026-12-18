@@ -408,7 +408,7 @@ async function spawnDetachedOwner(
   };
 
   try {
-    const deadline = Date.now() + 10_000;
+    const deadline = Date.now() + 30_000;
     while (Date.now() < deadline) {
       if (spawnError) {
         throw new Error(`Failed to spawn ${ownerBin}: ${(spawnError as Error).message}`);
