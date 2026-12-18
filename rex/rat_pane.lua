@@ -501,6 +501,52 @@ return function(options)
     return panes
   end
 
+  local function discover_all_agent_panes(current_session_id, proc_table)
+    local sessions_to_scan = {}
+    local seen_sessions = {}
+    local current_label = nil
+    local list_sessions = {}
+
+    if type(rex.call) == "function" then
+      local ok, res, err = pcall(rex.call, "session.list", {})
+      if ok and not err and type(res) == "table" and type(res.sessions) == "table" then
+        for _, s in ipairs(res.sessions) do
+          if type(s) == "table" and type(s.session_id) == "string" and s.session_id ~= "" then
+            local label = (type(s.label) == "string" and s.label ~= "") and s.label or nil
+            if s.session_id == current_session_id then
+              current_label = label
+            end
+            list_sessions[#list_sessions + 1] = { session_id = s.session_id, label = label }
+          end
+        end
+      end
+    end
+
+    if type(current_session_id) == "string" and current_session_id ~= "" then
+      seen_sessions[current_session_id] = true
+      sessions_to_scan[#sessions_to_scan + 1] = {
+        session_id = current_session_id,
+        label = current_label,
+      }
+    end
+    for _, s in ipairs(list_sessions) do
+      if not seen_sessions[s.session_id] then
+        seen_sessions[s.session_id] = true
+        sessions_to_scan[#sessions_to_scan + 1] = s
+      end
+    end
+
+    local all_panes = {}
+    for _, sess in ipairs(sessions_to_scan) do
+      for _, info in ipairs(discover_agent_panes(sess.session_id, proc_table)) do
+        info.session_id = sess.session_id
+        info.session_label = sess.label
+        all_panes[#all_panes + 1] = info
+      end
+    end
+    return all_panes
+  end
+
   local function resolve_placement(args, _is_rex_chat)
     local effective = (args and args.placement) or placement
     assert(effective == "auto" or effective == "panel" or effective == "split",
@@ -566,10 +612,13 @@ return function(options)
     if not ctx.session_id or not ctx.block_id or (ctx.server and not allow_remote) then
       error("Choose a local Rex terminal pane", 0)
     end
+    local target_session = (args and type(args.session_id) == "string" and args.session_id ~= "")
+      and args.session_id
+      or ctx.session_id
     local target_block = (args and type(args.block_id) == "string" and args.block_id ~= "")
       and args.block_id
       or ctx.block_id
-    local command = { bin, "mirror", "--session", ctx.session_id, "--block", target_block }
+    local command = { bin, "mirror", "--session", target_session, "--block", target_block }
     if args and type(args.agent_name) == "string" and args.agent_name ~= "" then
       command[#command + 1] = "--agent"
       command[#command + 1] = args.agent_name
@@ -758,13 +807,19 @@ return function(options)
       }
     end
 
-    for _, p in ipairs(discover_agent_panes(ctx.session_id, proc_table)) do
-      local id = "pane:" .. p.block_id
+    for _, p in ipairs(discover_all_agent_panes(ctx.session_id, proc_table)) do
+      local id = "pane:" .. p.session_id .. ":" .. p.block_id
       local p_state = session_state_dir(p.block_id)
       local has_live_sock = file_exists(p_state .. "/sock")
+      local title
+      if p.session_id == ctx.session_id then
+        title = "Pane: " .. p.agent .. (p.window_label and (" — " .. p.window_label) or (" (" .. p.block_id .. ")"))
+      else
+        title = "Pane: " .. p.agent .. " — " .. (p.session_label and (p.session_label .. " · ") or "") .. (p.window_label or p.block_id)
+      end
       items[#items + 1] = {
         id = id,
-        title = "Pane: " .. p.agent .. (p.window_label and (" — " .. p.window_label) or (" (" .. p.block_id .. ")")),
+        title = title,
         subtitle = p.cwd or p_state,
         detail = has_live_sock and "live" or "mirror",
         icon = "terminal",
@@ -780,6 +835,7 @@ return function(options)
       else
         item_actions[id] = {
           action = "mirror",
+          session_id = p.session_id,
           block_id = p.block_id,
           agent_name = p.agent,
           cwd = p.cwd,
@@ -879,6 +935,7 @@ return function(options)
 
     if target.action == "mirror" then
       return launch_mirror(ctx, {
+        session_id = target.session_id,
         block_id = target.block_id,
         agent_name = target.agent_name,
         cwd = target.cwd,
@@ -930,6 +987,7 @@ return function(options)
 
     if target.action == "mirror" then
       return launch_mirror(ctx, {
+        session_id = target.session_id,
         block_id = target.block_id,
         agent_name = target.agent_name,
         cwd = target.cwd,
