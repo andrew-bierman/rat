@@ -343,12 +343,12 @@ for _, item in ipairs(items) do
     assert(item.detail == "live")
     has_attach = true
   end
-  if item.id == "pane:block:gem" then
+  if item.id == "pane:s1:block:gem" then
     assert(item.title == "Pane: gemini (block:gem)")
     assert(item.subtitle == "/Users/test/repo-c")
     has_pane = true
   end
-  if item.id == "pane:block:agy-win" then
+  if item.id == "pane:s1:block:agy-win" then
     assert(item.title == "Pane: agy — Canal AI | AGY")
     assert(item.subtitle == "/Users/test/repo-agy")
     has_agy_pane = true
@@ -432,7 +432,7 @@ assert(c_copilot[8] == "--" and c_copilot[9] == scratch .. "/path_bin/copilot" a
   "expected copilot --acp command")
 
 -- Pick the running gemini pane with placement="split" -> launches mirror in split
-next_pick = { id = "pane:block:gem" }
+next_pick = { id = "pane:s1:block:gem" }
 actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, { placement = "split" })
 local c3 = calls[#calls]
 assert(c3.method == "session.new_split", "expected session.new_split when placement=split")
@@ -533,3 +533,98 @@ local ok, err = pcall(actions.rex_chat_new.run, { session_id = "s1", block_id = 
 assert(not ok and tostring(err):find("rat-rex-owner binary not found", 1, true), "expected missing rat-rex-owner error, got: " .. tostring(err))
 LUA
 echo "PASS: missing rat-rex-owner fails loudly"
+
+# 7. Test cross-session agent pane discovery and mirror session targeting
+cp "$scratch/path_bin/rat-chat" "$scratch/path_bin/rat-rex-owner"
+env -i \
+  HOME="$scratch/home" \
+  PATH="$scratch/path_bin:/usr/bin:/bin" \
+  TMPDIR="$TMPDIR" \
+  "$lua_bin" - "$repo_root" "$scratch" <<'LUA'
+local repo_root, scratch = arg[1], arg[2]
+local actions, calls, pick_requests = {}, {}, {}
+local next_pick = nil
+rex = {
+  action = function(spec) actions[spec.name] = spec end,
+  ui = {
+    pick = function(req)
+      pick_requests[#pick_requests + 1] = req
+      return next_pick
+    end,
+  },
+  call = function(method, params)
+    calls[#calls + 1] = { method = method, params = params }
+    if method == "session.list" then
+      return {
+        sessions = {
+          { session_id = "sess-2", label = "Other" },
+          { session_id = "sess-1", label = "Current" },
+        },
+      }, nil
+    end
+    if method == "session.view" then
+      if params.session_id == "sess-1" then
+        return {
+          windows = {
+            {
+              window_id = "win-1",
+              label = "Local Tab",
+              layers = { { layout = { block = { id = "block:local-claude" } } } },
+            },
+          },
+        }, nil
+      elseif params.session_id == "sess-2" then
+        return {
+          windows = {
+            {
+              window_id = "win-2",
+              label = "Remote Tab",
+              layers = { { layout = { block = { id = "block:other-codex" } } } },
+            },
+          },
+        }, nil
+      end
+    end
+    if method == "block.method" and params.method == "process" then
+      if params.session_id == "sess-1" and params.block_id == "block:local-claude" then
+        return { foreground = { name = "claude" }, cwd = "/Users/test/current" }, nil
+      elseif params.session_id == "sess-2" and params.block_id == "block:other-codex" then
+        return { foreground = { name = "codex" }, cwd = "/Users/test/other" }, nil
+      end
+      return { foreground = { name = "zsh" }, cwd = "/Users/test/shell" }, nil
+    end
+    return { ok = true }, nil
+  end,
+}
+local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
+rat_pane({})
+
+-- Verify ordering (current session first) and title formatting
+actions.rex_chat.run({ session_id = "sess-1", block_id = "block:shell" }, { pick = true })
+assert(#pick_requests == 1, "expected picker request")
+local pane_items = {}
+for _, item in ipairs(pick_requests[1].items) do
+  if item.id:sub(1, 5) == "pane:" then
+    pane_items[#pane_items + 1] = item
+  end
+end
+assert(#pane_items == 2, "expected 2 panes across sess-1 and sess-2, got " .. tostring(#pane_items))
+assert(pane_items[1].id == "pane:sess-1:block:local-claude", "expected current session pane first, got " .. tostring(pane_items[1].id))
+assert(pane_items[1].title == "Pane: claude — Local Tab", "unexpected current session title: " .. tostring(pane_items[1].title))
+assert(pane_items[2].id == "pane:sess-2:block:other-codex", "expected other session pane second, got " .. tostring(pane_items[2].id))
+assert(pane_items[2].title == "Pane: codex — Other · Remote Tab", "unexpected other session title: " .. tostring(pane_items[2].title))
+
+-- Picking the pane from sess-2 mirrors --session sess-2 --block block:other-codex, opened in sess-1
+next_pick = { id = "pane:sess-2:block:other-codex" }
+actions.rex_chat.run({ session_id = "sess-1", block_id = "block:shell" }, { pick = true })
+local launch_call = calls[#calls]
+assert(launch_call.method == "session.new_layer", "expected panel opened in current session")
+assert(launch_call.params.session_id == "sess-1", "expected panel session_id to be ctx.session_id (sess-1)")
+local cmd = launch_call.params.layout.block.options.command
+assert(cmd[2] == "mirror", "expected mirror subcommand")
+assert(cmd[3] == "--session" and cmd[4] == "sess-2", "expected --session sess-2, got " .. tostring(cmd[4]))
+assert(cmd[5] == "--block" and cmd[6] == "block:other-codex", "expected --block block:other-codex, got " .. tostring(cmd[6]))
+assert(cmd[7] == "--agent" and cmd[8] == "codex", "expected --agent codex")
+assert(cmd[9] == "--cwd" and cmd[10] == "/Users/test/other", "expected --cwd /Users/test/other")
+LUA
+echo "PASS: cross-session pane discovery and mirror session targeting"
