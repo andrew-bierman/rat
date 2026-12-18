@@ -302,19 +302,19 @@ local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
 rat_pane({})
 assert(actions.rex_chat and actions.rex_chat.title == "Chat: Open (Focused Pane or Pick)")
 
--- 5a: Focused on an opencode pane -> auto-launches `new` in session.new_layer with opencode acp, --owner, cwd, and deterministic state dir
+-- 5a: Focused on a running opencode TUI pane -> auto-launches `mirror` in session.new_layer
 actions.rex_chat.run({ session_id = "s1", block_id = "block:oc" }, {})
 local c1 = calls[#calls]
 assert(c1.method == "session.new_layer", "expected session.new_layer, got " .. tostring(c1.method))
 assert(c1.params.bounds[1] == 0.1 and c1.params.bounds[4] == 0.88)
 assert(c1.params.layout.block.options.cwd == "/Users/test/repo-a")
 local cmd1 = c1.params.layout.block.options.command
-local expected_oc_state = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
 assert(cmd1[1] == scratch .. "/path_bin/rat-chat")
-assert(cmd1[2] == "new" and cmd1[3] == expected_oc_state)
-assert(cmd1[4] == "--owner" and cmd1[5] == scratch .. "/chat_home/.local/bin/rat-rex-owner")
-assert(cmd1[6] == "--origin-block" and cmd1[7] == "block:oc")
-assert(cmd1[8] == "--" and type(cmd1[9]) == "string" and cmd1[9]:match("/opencode$") and cmd1[10] == "acp")
+assert(cmd1[2] == "mirror")
+assert(cmd1[3] == "--session" and cmd1[4] == "s1")
+assert(cmd1[5] == "--block" and cmd1[6] == "block:oc")
+assert(cmd1[7] == "--agent" and cmd1[8] == "opencode")
+assert(cmd1[9] == "--cwd" and cmd1[10] == "/Users/test/repo-a")
 
 -- 5b: Focused on a pane whose <state_dir>/sock already exists -> auto-launches `open <state_dir>` in session.new_layer
 local existing_oc_sock_dir = scratch .. "/xdg_data/rat-chat/sessions/block_oc"
@@ -431,16 +431,17 @@ local c_copilot = calls[#calls].params.layout.block.options.command
 assert(c_copilot[8] == "--" and c_copilot[9] == scratch .. "/path_bin/copilot" and c_copilot[10] == "--acp",
   "expected copilot --acp command")
 
--- Pick the running gemini pane with placement="split"
+-- Pick the running gemini pane with placement="split" -> launches mirror in split
 next_pick = { id = "pane:block:gem" }
 actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, { placement = "split" })
 local c3 = calls[#calls]
 assert(c3.method == "session.new_split", "expected session.new_split when placement=split")
 assert(c3.params.layout.block.options.cwd == "/Users/test/repo-c")
 local cmd3 = c3.params.layout.block.options.command
-assert(cmd3[2] == "new" and cmd3[3] == scratch .. "/xdg_data/rat-chat/sessions/block_gem")
-assert(cmd3[6] == "--origin-block" and cmd3[7] == "block:gem", "expected pane origin_block forwarded")
-assert(cmd3[8] == "--" and cmd3[9] == scratch .. "/path_bin/gemini" and cmd3[10] == "--acp")
+assert(cmd3[2] == "mirror")
+assert(cmd3[3] == "--session" and cmd3[4] == "s1")
+assert(cmd3[5] == "--block" and cmd3[6] == "block:gem")
+assert(cmd3[7] == "--agent" and cmd3[8] == "gemini")
 
 -- 5d: --theme forwarding via options.theme and args.theme override
 rat_pane({ theme = "tokyo-night" })
@@ -468,9 +469,10 @@ rat_pane({
 })
 actions.rex_chat.run({ session_id = "s1", block_id = "block:custom" }, {})
 local cmd_custom_focus = calls[#calls].params.layout.block.options.command
-assert(cmd_custom_focus[2] == "new")
-assert(cmd_custom_focus[8] == "--" and cmd_custom_focus[9] == scratch .. "/path_bin/my-acp-bin" and cmd_custom_focus[10] == "--serve",
-  "expected custom options.agents focus-detect command")
+assert(cmd_custom_focus[2] == "mirror")
+assert(cmd_custom_focus[5] == "--block" and cmd_custom_focus[6] == "block:custom")
+assert(cmd_custom_focus[7] == "--agent" and cmd_custom_focus[8] == "my-tui",
+  "expected custom options.agents focus-detect mirror command")
 
 pick_requests = {}
 next_pick = nil
