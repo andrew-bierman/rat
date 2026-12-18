@@ -83,6 +83,7 @@ async function main() {
   const xdgCache = path.join(e2eRoot, "xdg-cache");
   const xdgData = path.join(e2eRoot, "xdg-data");
   const focusLog = path.join(e2eRoot, "focus.log");
+  const mirrorSendLog = path.join(e2eRoot, "mirror-send.log");
   const screenshotsDir = process.env.RAT_E2E_SCREENSHOTS || path.join(e2eRoot, "screenshots");
 
   fs.mkdirSync(isolatedBin, { recursive: true });
@@ -117,6 +118,16 @@ if "whoami" in args:
 if "focus" in args:
     with open(${JSON.stringify(focusLog)}, "a") as f:
         f.write(" ".join(args) + "\\n")
+    sys.exit(0)
+if "block.event" in args:
+    body = sys.stdin.read()
+    with open(${JSON.stringify(mirrorSendLog)}, "a") as f:
+        f.write("EVENT " + body + "\\n")
+    print("{}")
+    sys.exit(0)
+if "send-key" in args:
+    with open(${JSON.stringify(mirrorSendLog)}, "a") as f:
+        f.write("KEY " + " ".join(args) + "\\n")
     sys.exit(0)
 sys.exit(1)
 `,
@@ -463,6 +474,88 @@ process.exit(res.status ?? 1);
     } catch {
       // ignore
     }
+  }
+
+  // Live TUI Mirror Playwright Browser E2E (existing messages + bidirectional send + live SSE sync)
+  const mirrorTranscriptPath = path.join(e2eRoot, "mirror-transcript.json");
+  fs.writeFileSync(
+    mirrorTranscriptPath,
+    JSON.stringify({
+      session: { atuin_id: "atuin-e2e-1", harness: "antigravity", title: "Live TUI Session", cwd: "/tmp/e2e-tui" },
+      messages: [
+        { role: "user", content: [{ type: "text", text: "EXISTING_TUI_PROMPT" }] },
+        { role: "assistant", content: [{ type: "text", text: "EXISTING_TUI_REPLY" }] },
+      ],
+    }),
+    "utf8",
+  );
+  const atuinShim = path.join(rexShimDir, "atuin");
+  fs.writeFileSync(
+    atuinShim,
+    `#!/usr/bin/env python3
+import json, sys
+args = sys.argv[1:]
+data = json.load(open(${JSON.stringify(mirrorTranscriptPath)}))
+if args[:2] == ["threads", "list"]:
+    print(json.dumps([data["session"]]))
+    sys.exit(0)
+if args[:2] == ["threads", "show"]:
+    print(json.dumps(data))
+    sys.exit(0)
+sys.exit(1)
+`,
+    "utf8",
+  );
+  fs.chmodSync(atuinShim, 0o755);
+
+  const mirrorProc = spawn(
+    isolatedRexChat,
+    ["mirror", "--session", "session:e2e-1", "--block", "block:e2e-tui-1", "--agent", "agy", "--cwd", "/tmp/e2e-tui", "--serve-only"],
+    { env: testEnv, stdio: ["ignore", "pipe", "pipe"] },
+  );
+  try {
+    const mirrorBridge = await waitForBridgeJson(mirrorProc);
+    const { chromium } = loadPlaywright();
+    const browser = await chromium.launch({
+      executablePath: findChromiumExecutable(),
+      headless: true,
+    });
+    const context = await browser.newContext({ viewport: { width: 960, height: 700 } });
+    const page = await context.newPage();
+    await page.goto(mirrorBridge.url, { waitUntil: "domcontentloaded" });
+    await page.waitForFunction(
+      () =>
+        document.body.innerText.includes("EXISTING_TUI_PROMPT") &&
+        document.body.innerText.includes("EXISTING_TUI_REPLY"),
+      null,
+      { timeout: 10000 },
+    );
+
+    const textarea = page.locator("textarea");
+    await textarea.fill("FROM_REX_CHAT_UI");
+    await textarea.press("Enter");
+    await new Promise((r) => setTimeout(r, 250));
+    const sendLogTxt = fs.readFileSync(mirrorSendLog, "utf8");
+    assert(sendLogTxt.includes("FROM_REX_CHAT_UI"), `Expected paste in mirror-send.log: ${sendLogTxt}`);
+    assert(sendLogTxt.includes("send-key -s session:e2e-1 -b block:e2e-tui-1 enter"), `Expected enter key in mirror-send.log: ${sendLogTxt}`);
+
+    // Simulate TUI responding and verify live SSE sync in browser without reload
+    const updatedTranscript = JSON.parse(fs.readFileSync(mirrorTranscriptPath, "utf8"));
+    updatedTranscript.messages.push(
+      { role: "user", content: [{ type: "text", text: "FROM_REX_CHAT_UI" }] },
+      { role: "assistant", content: [{ type: "text", text: "LIVE_TUI_SYNC_REPLY" }] },
+    );
+    fs.writeFileSync(mirrorTranscriptPath, JSON.stringify(updatedTranscript), "utf8");
+    await page.waitForFunction(
+      () => document.body.innerText.includes("LIVE_TUI_SYNC_REPLY"),
+      null,
+      { timeout: 10000 },
+    );
+    await browser.close();
+    console.log("PASS mirror: Live TUI Mirror renders existing history, sends to TUI, and streams live replies over SSE");
+  } finally {
+    mirrorProc.kill("SIGTERM");
+    await new Promise((r) => mirrorProc.once("exit", r));
   }
 
   // #72: Verify Python presenters accept Linux in PTY (no darwin-only error)

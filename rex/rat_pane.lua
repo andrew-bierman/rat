@@ -493,7 +493,7 @@ return function(options)
     collect_blocks(view, {}, blocks, nil)
     for _, b in ipairs(blocks) do
       local info = detect_pane_agent(session_id, b.block_id, proc_table)
-      if info and info.agent and info.command then
+      if info and info.agent then
         info.window_label = b.window_label
         panes[#panes + 1] = info
       end
@@ -507,6 +507,90 @@ return function(options)
       "Set placement to auto, panel, or split")
     if effective == "split" then return "split" end
     return "panel"
+  end
+
+  local function open_panel_or_split(ctx, command, cwd, placement_arg, is_rex_chat)
+    local block_options = {
+      shell = "none",
+      command = command,
+      exit = { on_completion = false },
+    }
+    if type(cwd) == "string" and cwd ~= "" then
+      block_options.cwd = cwd
+    end
+    local block_spec = {
+      flavor = "com.superlogical.terminal.shell",
+      label = "Rex Chat",
+      options = block_options,
+    }
+    local layout = (type(rex.layout) == "table" and type(rex.layout.block) == "function")
+      and rex.layout.block(block_spec)
+      or { block = block_spec }
+
+    local target_placement = resolve_placement({ placement = placement_arg }, is_rex_chat)
+    local result, err
+    if target_placement == "panel" then
+      local layer_req = {
+        session_id = ctx.session_id,
+        bounds = panel_bounds,
+        focus = true,
+        layout = layout,
+      }
+      if type(rex.session) == "table" and type(rex.session.new_layer) == "function" then
+        result, err = rex.session.new_layer(layer_req)
+      else
+        result, err = rex.call("session.new_layer", layer_req)
+      end
+    else
+      local split_req = {
+        session_id = ctx.session_id,
+        anchor_id = ctx.block_id,
+        direction = "horizontal",
+        side = "after",
+        focus = true,
+        layout = layout,
+      }
+      if type(rex.session) == "table" and type(rex.session.new_split) == "function" then
+        result, err = rex.session.new_split(split_req)
+      else
+        result, err = rex.call("session.new_split", split_req)
+      end
+    end
+    if err then error(err, 0) end
+    return result
+  end
+
+  local function launch_mirror(ctx, args)
+    local bin = resolve_bin()
+    local allow_remote = (options.ssh == true)
+    if not ctx.session_id or not ctx.block_id or (ctx.server and not allow_remote) then
+      error("Choose a local Rex terminal pane", 0)
+    end
+    local target_block = (args and type(args.block_id) == "string" and args.block_id ~= "")
+      and args.block_id
+      or ctx.block_id
+    local command = { bin, "mirror", "--session", ctx.session_id, "--block", target_block }
+    if args and type(args.agent_name) == "string" and args.agent_name ~= "" then
+      command[#command + 1] = "--agent"
+      command[#command + 1] = args.agent_name
+    end
+    if args and type(args.cwd) == "string" and args.cwd ~= "" then
+      command[#command + 1] = "--cwd"
+      command[#command + 1] = args.cwd
+    end
+    if args and type(args.thread_id) == "string" and args.thread_id ~= "" then
+      command[#command + 1] = "--thread"
+      command[#command + 1] = args.thread_id
+    end
+    if options.transparent == true then
+      command[#command + 1] = "--transparent"
+    end
+    local theme = (args and type(args.theme) == "string" and args.theme ~= "") and args.theme or options.theme
+    if theme then
+      command[#command + 1] = "--theme"
+      command[#command + 1] = theme
+    end
+    return open_panel_or_split(ctx, command, args and args.cwd, args and args.placement, true)
   end
 
   local function launch(ctx, args, action, is_rex_chat)
@@ -574,54 +658,7 @@ return function(options)
       end
     end
 
-    local block_options = {
-      shell = "none",
-      command = command,
-      exit = { on_completion = false },
-    }
-    if type(args.cwd) == "string" and args.cwd ~= "" then
-      block_options.cwd = args.cwd
-    end
-    local block_spec = {
-      flavor = "com.superlogical.terminal.shell",
-      label = "Rex Chat",
-      options = block_options,
-    }
-    local layout = (type(rex.layout) == "table" and type(rex.layout.block) == "function")
-      and rex.layout.block(block_spec)
-      or { block = block_spec }
-
-    local target_placement = resolve_placement(args, is_rex_chat)
-    local result, err
-    if target_placement == "panel" then
-      local layer_req = {
-        session_id = ctx.session_id,
-        bounds = panel_bounds,
-        focus = true,
-        layout = layout,
-      }
-      if type(rex.session) == "table" and type(rex.session.new_layer) == "function" then
-        result, err = rex.session.new_layer(layer_req)
-      else
-        result, err = rex.call("session.new_layer", layer_req)
-      end
-    else
-      local split_req = {
-        session_id = ctx.session_id,
-        anchor_id = ctx.block_id,
-        direction = "horizontal",
-        side = "after",
-        focus = true,
-        layout = layout,
-      }
-      if type(rex.session) == "table" and type(rex.session.new_split) == "function" then
-        result, err = rex.session.new_split(split_req)
-      else
-        result, err = rex.call("session.new_split", split_req)
-      end
-    end
-    if err then error(err, 0) end
-    return result
+    return open_panel_or_split(ctx, command, args.cwd, args and args.placement, is_rex_chat)
   end
 
   local function append_atuin_thread_items(items, item_actions, limit, force)
@@ -686,14 +723,14 @@ return function(options)
           cwd = focused_cwd,
         }, "open", true)
       end
-      if focused_info and focused_info.agent and focused_info.command then
-        return launch(ctx, {
-          state = state_dir,
+      if focused_info and focused_info.agent then
+        return launch_mirror(ctx, {
+          block_id = ctx.block_id,
+          agent_name = focused_info.agent,
+          cwd = focused_cwd,
           placement = args.placement,
           theme = args.theme,
-          agent = focused_info.command,
-          cwd = focused_cwd,
-        }, "new", true)
+        })
       end
     end
 
@@ -724,21 +761,30 @@ return function(options)
     for _, p in ipairs(discover_agent_panes(ctx.session_id, proc_table)) do
       local id = "pane:" .. p.block_id
       local p_state = session_state_dir(p.block_id)
-      local p_action = file_exists(p_state .. "/sock") and "open" or "new"
+      local has_live_sock = file_exists(p_state .. "/sock")
       items[#items + 1] = {
         id = id,
         title = "Pane: " .. p.agent .. (p.window_label and (" — " .. p.window_label) or (" (" .. p.block_id .. ")")),
         subtitle = p.cwd or p_state,
-        detail = p_action == "open" and "live" or "pane",
+        detail = has_live_sock and "live" or "mirror",
         icon = "terminal",
       }
-      item_actions[id] = {
-        action = p_action,
-        state = p_state,
-        agent = p.command,
-        cwd = p.cwd,
-        origin_block = p.block_id,
-      }
+      if has_live_sock then
+        item_actions[id] = {
+          action = "open",
+          state = p_state,
+          agent = p.command,
+          cwd = p.cwd,
+          origin_block = p.block_id,
+        }
+      else
+        item_actions[id] = {
+          action = "mirror",
+          block_id = p.block_id,
+          agent_name = p.agent,
+          cwd = p.cwd,
+        }
+      end
     end
 
     for _, preset in ipairs(BUILTIN_AGENTS) do
@@ -831,6 +877,16 @@ return function(options)
       return nil
     end
 
+    if target.action == "mirror" then
+      return launch_mirror(ctx, {
+        block_id = target.block_id,
+        agent_name = target.agent_name,
+        cwd = target.cwd,
+        placement = args.placement,
+        theme = args.theme,
+      })
+    end
+
     return launch(ctx, {
       state = target.state,
       placement = args.placement,
@@ -870,6 +926,16 @@ return function(options)
     local target = item_actions[chosen_id]
     if not target then
       return nil
+    end
+
+    if target.action == "mirror" then
+      return launch_mirror(ctx, {
+        block_id = target.block_id,
+        agent_name = target.agent_name,
+        cwd = target.cwd,
+        placement = args.placement,
+        theme = args.theme,
+      })
     end
 
     return launch(ctx, {

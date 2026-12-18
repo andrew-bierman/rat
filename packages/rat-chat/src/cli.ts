@@ -7,6 +7,7 @@ import path from "node:path";
 import { GENERATED_PIXEL_APP_CJS } from "./assets.generated";
 import { OwnerClient } from "./owner";
 import { startBridgeServer } from "./server";
+import { RexAtuinMirrorTransport, startMirrorBridgeServer } from "./tui-mirror";
 
 const VERSION = "0.1.0";
 
@@ -17,6 +18,7 @@ Usage:
   rat-chat open <state-dir> [--owner <bin>] [--origin-block <id>] [--transparent] [--theme <name>]
   rat-chat resume <state-dir> [--owner <bin>] [--origin-block <id>] [--transparent] [--theme <name>]
   rat-chat serve <state-dir> [--owner <bin>] [--port <n>] [--theme <name>]
+  rat-chat mirror --session <rex-session> --block <rex-block> [--agent <name>] [--cwd <dir>] [--thread <id>] [--transparent] [--theme <name>] [--port <n>] [--serve-only]
   rat-chat setup
   rat-chat --help | --version
 
@@ -25,6 +27,7 @@ Commands:
   open    Connect to or resume rat-rex-owner at <state-dir> and open PixelGUI
   resume  Resume a saved rat-rex-owner session at <state-dir> and open PixelGUI
   serve   Start the loopback HTTP/SSE bridge and print { url, token, port } JSON
+  mirror  Mirror a live Rex TUI pane (read Atuin transcript + send via Rex)
   setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
 
 Options:
@@ -39,11 +42,17 @@ Options:
 `;
 
 interface ParsedArgs {
-  command: "new" | "open" | "resume" | "serve" | "setup" | "help" | "version";
+  command: "new" | "open" | "resume" | "serve" | "mirror" | "setup" | "help" | "version";
   stateDir?: string;
   ownerBin: string;
   sessionId?: string;
   originBlock?: string;
+  rexSession?: string;
+  rexBlock?: string;
+  agentName?: string;
+  cwd?: string;
+  threadId?: string;
+  serveOnly?: boolean;
   transparent: boolean;
   theme?: string;
   port: number;
@@ -66,7 +75,7 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   if (cmd === "setup") {
     return { command: "setup", ownerBin: "rat-rex-owner", transparent: false, port: 0, agentArgs: [] };
   }
-  if (cmd !== "new" && cmd !== "open" && cmd !== "resume" && cmd !== "serve") {
+  if (cmd !== "new" && cmd !== "open" && cmd !== "resume" && cmd !== "serve" && cmd !== "mirror") {
     throw new Error(`Unknown command "${cmd}". Run "rat-chat --help" for usage.`);
   }
 
@@ -74,6 +83,12 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   let ownerBin = process.env.RAT_REX_OWNER ?? "rat-rex-owner";
   let sessionId: string | undefined;
   let originBlock = process.env.RAT_ORIGIN_BLOCK || undefined;
+  let rexSession: string | undefined;
+  let rexBlock: string | undefined;
+  let agentName: string | undefined;
+  let cwd: string | undefined;
+  let threadId: string | undefined;
+  let serveOnly = false;
   let transparent = false;
   let theme = process.env.RAT_THEME || undefined;
   let port = 0;
@@ -89,6 +104,23 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     } else if (arg === "--origin-block") {
       if (i + 1 >= mainArgs.length) throw new Error("--origin-block requires a block ID.");
       originBlock = mainArgs[++i];
+    } else if (arg === "--session") {
+      if (i + 1 >= mainArgs.length) throw new Error("--session requires a Rex session ID.");
+      rexSession = mainArgs[++i];
+    } else if (arg === "--block") {
+      if (i + 1 >= mainArgs.length) throw new Error("--block requires a Rex block ID.");
+      rexBlock = mainArgs[++i];
+    } else if (arg === "--agent") {
+      if (i + 1 >= mainArgs.length) throw new Error("--agent requires an agent name.");
+      agentName = mainArgs[++i];
+    } else if (arg === "--cwd") {
+      if (i + 1 >= mainArgs.length) throw new Error("--cwd requires a directory path.");
+      cwd = mainArgs[++i];
+    } else if (arg === "--thread") {
+      if (i + 1 >= mainArgs.length) throw new Error("--thread requires an Atuin thread ID.");
+      threadId = mainArgs[++i];
+    } else if (arg === "--serve-only") {
+      serveOnly = true;
     } else if (arg === "--transparent") {
       transparent = true;
     } else if (arg === "--theme") {
@@ -110,11 +142,31 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     }
   }
 
-  if (!stateDir) {
+  if (cmd === "mirror") {
+    if (!rexSession || !rexBlock) {
+      throw new Error('Missing "--session <rex-session> --block <rex-block>" for "mirror".');
+    }
+  } else if (!stateDir) {
     throw new Error(`Missing <state-dir> for "${cmd}".`);
   }
 
-  return { command: cmd, stateDir, ownerBin, sessionId, originBlock, transparent, theme, port, agentArgs };
+  return {
+    command: cmd,
+    stateDir,
+    ownerBin,
+    sessionId,
+    originBlock,
+    rexSession,
+    rexBlock,
+    agentName,
+    cwd,
+    threadId,
+    serveOnly,
+    transparent,
+    theme,
+    port,
+    agentArgs,
+  };
 }
 
 function findDirUpwards(startDir: string, predicate: (dir: string) => boolean): string | null {
@@ -590,6 +642,48 @@ async function main(): Promise<number> {
   }
   if (parsed.command === "setup") {
     return runSetup();
+  }
+
+  if (parsed.command === "mirror") {
+    const transport = new RexAtuinMirrorTransport({
+      sessionId: parsed.rexSession!,
+      blockId: parsed.rexBlock!,
+      agent: parsed.agentName,
+      cwd: parsed.cwd,
+      threadId: parsed.threadId,
+    });
+    const bridge = await startMirrorBridgeServer({ transport, port: parsed.port });
+    const shutdown = () => {
+      bridge.stop(true);
+    };
+    process.on("SIGINT", () => {
+      shutdown();
+      process.exit(130);
+    });
+    process.on("SIGTERM", () => {
+      shutdown();
+      process.exit(143);
+    });
+
+    if (parsed.serveOnly) {
+      const serveUrl =
+        parsed.theme && parsed.theme !== "auto"
+          ? `${bridge.url}&themePreset=${encodeURIComponent(parsed.theme)}`
+          : bridge.url;
+      process.stdout.write(
+        JSON.stringify({ url: serveUrl, token: bridge.token, port: bridge.port }) + "\n",
+      );
+      await new Promise(() => {
+        // Keep running until SIGINT / SIGTERM
+      });
+      return 0;
+    }
+
+    try {
+      return await runPixelHost(bridge.url, parsed.transparent, parsed.theme);
+    } finally {
+      shutdown();
+    }
   }
 
   const stateDir = parsed.stateDir!;
