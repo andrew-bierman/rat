@@ -7,7 +7,7 @@ import path from "node:path";
 import { GENERATED_PIXEL_APP_CJS } from "./assets.generated";
 import { OwnerClient } from "./owner";
 import { startBridgeServer } from "./server";
-import { RexAtuinMirrorTransport, startMirrorBridgeServer } from "./tui-mirror";
+import { RexTerminalMirrorTransport, startMirrorBridgeServer } from "./tui-mirror";
 
 const VERSION = "0.1.0";
 
@@ -18,7 +18,7 @@ Usage:
   rat-chat open <state-dir> [--owner <bin>] [--origin-block <id>] [--transparent] [--theme <name>]
   rat-chat resume <state-dir> [--owner <bin>] [--origin-block <id>] [--transparent] [--theme <name>]
   rat-chat serve <state-dir> [--owner <bin>] [--port <n>] [--theme <name>]
-  rat-chat mirror --session <rex-session> --block <rex-block> [--agent <name>] [--cwd <dir>] [--thread <id>] [--transparent] [--theme <name>] [--port <n>] [--serve-only]
+  rat-chat mirror --session <rex-session> --block <rex-block> [--agent <name>] [--cwd <dir>] [--transparent] [--theme <name>] [--port <n>] [--serve-only]
   rat-chat setup
   rat-chat --help | --version
 
@@ -27,7 +27,7 @@ Commands:
   open    Connect to or resume rat-rex-owner at <state-dir> and open PixelGUI
   resume  Resume a saved rat-rex-owner session at <state-dir> and open PixelGUI
   serve   Start the loopback HTTP/SSE bridge and print { url, token, port } JSON
-  mirror  Mirror a live Rex TUI pane (read Atuin transcript + send via Rex)
+  mirror  Mirror a live Rex TUI pane (read via rex capture + send via Rex)
   setup   Install @zenbu-labs/pixel Electron runtime into ~/.local/share/rex-pixel
 
 Options:
@@ -51,7 +51,6 @@ interface ParsedArgs {
   rexBlock?: string;
   agentName?: string;
   cwd?: string;
-  threadId?: string;
   serveOnly?: boolean;
   transparent: boolean;
   theme?: string;
@@ -87,7 +86,6 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
   let rexBlock: string | undefined;
   let agentName: string | undefined;
   let cwd: string | undefined;
-  let threadId: string | undefined;
   let serveOnly = false;
   let transparent = false;
   let theme = process.env.RAT_THEME || undefined;
@@ -116,9 +114,6 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     } else if (arg === "--cwd") {
       if (i + 1 >= mainArgs.length) throw new Error("--cwd requires a directory path.");
       cwd = mainArgs[++i];
-    } else if (arg === "--thread") {
-      if (i + 1 >= mainArgs.length) throw new Error("--thread requires an Atuin thread ID.");
-      threadId = mainArgs[++i];
     } else if (arg === "--serve-only") {
       serveOnly = true;
     } else if (arg === "--transparent") {
@@ -160,7 +155,6 @@ export function parseCliArgs(argv: string[]): ParsedArgs {
     rexBlock,
     agentName,
     cwd,
-    threadId,
     serveOnly,
     transparent,
     theme,
@@ -645,12 +639,11 @@ async function main(): Promise<number> {
   }
 
   if (parsed.command === "mirror") {
-    const transport = new RexAtuinMirrorTransport({
+    const transport = new RexTerminalMirrorTransport({
       sessionId: parsed.rexSession!,
       blockId: parsed.rexBlock!,
       agent: parsed.agentName,
       cwd: parsed.cwd,
-      threadId: parsed.threadId,
     });
     const bridge = await startMirrorBridgeServer({ transport, port: parsed.port });
     const shutdown = () => {

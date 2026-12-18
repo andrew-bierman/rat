@@ -34,7 +34,7 @@ data = json.load(open(sys.argv[1]))
 errors = [d for d in data.get("diagnostics", []) if d.get("severity") == "error"]
 assert not errors, f"rex config check errors: {errors}"
 actions = {a["name"]: a for a in data.get("actions") or []}
-expected = {"rex_chat", "rex_chat_atuin", "rex_chat_new", "rex_chat_open"}
+expected = {"rex_chat", "rex_chat_new", "rex_chat_open"}
 assert expected.issubset(actions), f"missing actions: {expected - set(actions)}"
 for name in sorted(expected):
     a = actions[name]

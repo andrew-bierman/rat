@@ -253,17 +253,17 @@ export function ChatApp() {
 
   return (
     <TooltipProvider>
-      <div className="flex h-dvh flex-col bg-background text-foreground">
+      <div className="flex h-dvh flex-col overflow-x-hidden bg-background text-foreground">
         {/* Compact macOS Liquid Glass Title / Status Header */}
-        <header className="rat-glass-surface sticky top-0 z-20 flex h-11 shrink-0 items-center justify-between border-x-0 border-t-0 px-3.5">
+        <header className="rat-glass-surface sticky top-0 z-20 flex h-11 shrink-0 items-center justify-between border-x-0 border-t-0 px-2.5 sm:px-3.5">
           <div className="flex items-center gap-2 min-w-0">
             <span className="inline-block size-2 rounded-full bg-primary shrink-0" />
             <h1 className="truncate text-xs font-semibold tracking-tight">
-              Rat Chat
+              Rex Chat
             </h1>
             {state?.session && (
               <Badge
-                className="rounded-md px-1.5 py-0 font-mono text-[10px] font-normal"
+                className="hidden sm:inline-flex rounded-md px-1.5 py-0 font-mono text-[10px] font-normal"
                 variant="secondary"
               >
                 {state.session}
@@ -279,16 +279,16 @@ export function ChatApp() {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
             <Badge
-              className="max-w-[240px] truncate rounded-full px-2.5 py-0.5 text-[11px] font-normal"
+              className="max-w-[130px] sm:max-w-[240px] truncate rounded-full px-2 sm:px-2.5 py-0.5 text-[11px] font-normal"
               variant={uncertain ? "destructive" : "secondary"}
             >
               {isLive ? <Shimmer duration={1.4}>{statusText}</Shimmer> : statusText}
             </Badge>
             <Button
               aria-label="Focus original terminal"
-              className="size-7 rounded-md"
+              className="size-8 sm:size-7 rounded-md"
               onClick={() => void handleFocusTerminal()}
               size="icon"
               title="Focus original terminal"
@@ -299,7 +299,7 @@ export function ChatApp() {
             </Button>
             <Button
               aria-label={`Theme: ${mode}`}
-              className="size-7 rounded-md"
+              className="size-8 sm:size-7 rounded-md"
               onClick={cycleTheme}
               size="icon"
               title={`Theme: ${mode} (click to switch)`}
@@ -319,7 +319,7 @@ export function ChatApp() {
 
         {/* Scrollable Transcript */}
         <Conversation className="flex-1 min-h-0">
-          <ConversationContent className="mx-auto w-full max-w-3xl gap-5 px-4 py-5">
+          <ConversationContent className="mx-auto w-full max-w-3xl gap-3 px-2 py-3 sm:gap-5 sm:px-4 sm:py-5">
             {completedTurns.length === 0 &&
               !state?.pending &&
               !liveTurn && (
@@ -331,10 +331,10 @@ export function ChatApp() {
               )}
 
             {completedTurns.map((turn, idx) => (
-              <div className="flex flex-col gap-4" key={`turn-${idx}`}>
+              <div className="flex flex-col gap-3 sm:gap-4" key={`turn-${idx}`}>
                 {(turn.prompt || (turn.content?.prompt?.length ?? 0) > 0) && (
                   <Message from="user">
-                    <MessageContent className="rat-glass-surface rounded-[10px] px-3.5 py-2.5">
+                    <MessageContent className="rat-glass-surface rounded-[10px] px-2.5 py-2 sm:px-3.5 sm:py-2.5 break-words [overflow-wrap:anywhere]">
                       {turn.prompt && (
                         <p className="whitespace-pre-wrap text-sm">{turn.prompt}</p>
                       )}
@@ -350,7 +350,7 @@ export function ChatApp() {
 
                 {(turn.reply || (turn.content?.reply?.length ?? 0) > 0) && (
                   <Message from="assistant">
-                    <MessageContent className="w-full space-y-2.5">
+                    <MessageContent className="w-full min-w-0 space-y-2.5 break-words [overflow-wrap:anywhere]">
                       {turn.content?.reply?.length ? (
                         turn.content.reply.map((entry, entryIdx) => (
                           <RichBlockView
@@ -369,7 +369,7 @@ export function ChatApp() {
 
             {state?.pending !== null && state?.pending !== undefined && (
               <Message from="user">
-                <MessageContent className="rat-glass-surface rounded-[10px] px-3.5 py-2.5">
+                <MessageContent className="rat-glass-surface rounded-[10px] px-2.5 py-2 sm:px-3.5 sm:py-2.5 break-words [overflow-wrap:anywhere]">
                   <p className="whitespace-pre-wrap text-sm">{state.pending}</p>
                   {state.pending_files > 0 && (
                     <Badge className="w-fit text-[10px]" variant="secondary">
@@ -382,7 +382,7 @@ export function ChatApp() {
 
             {liveTurn && (
               <Message from="assistant">
-                <MessageContent className="w-full space-y-2.5">
+                <MessageContent className="w-full min-w-0 space-y-2.5 break-words [overflow-wrap:anywhere]">
                   {liveTurn.thoughts.length > 0 && (
                     <Reasoning defaultOpen isStreaming>
                       <ReasoningTrigger />
