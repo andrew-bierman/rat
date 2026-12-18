@@ -230,6 +230,7 @@ async function runShimSuite({ e2eRoot, isolatedRatChat, isolatedRexChat, ownerBi
   const xdgData = path.join(suiteRoot, "xdg-data");
   const focusLog = path.join(suiteRoot, "focus.log");
   const mirrorSendLog = path.join(suiteRoot, "mirror-send.log");
+  const mirrorCapturePath = path.join(suiteRoot, "mirror-capture.txt");
   const screenshotsDir = path.join(suiteRoot, "screenshots");
 
   fs.mkdirSync(rexShimDir, { recursive: true });
@@ -255,6 +256,19 @@ if "whoami" in args:
 if "focus" in args:
     with open(${JSON.stringify(focusLog)}, "a") as f:
         f.write(" ".join(args) + "\\n")
+    sys.exit(0)
+if "capture" in args:
+    if os.path.exists(${JSON.stringify(mirrorCapturePath)}):
+        sys.stdout.write(open(${JSON.stringify(mirrorCapturePath)}).read())
+    sys.exit(0)
+if "block.method" in args:
+    body = json.loads(sys.stdin.read() or "{}")
+    if body.get("method") == "title":
+        print(json.dumps({"title": "Live TUI Session"}))
+    elif body.get("method") == "program_status":
+        print(json.dumps({"statuses": []}))
+    else:
+        print("{}")
     sys.exit(0)
 if "block.event" in args:
     body = sys.stdin.read()
@@ -472,37 +486,12 @@ process.exit(res.status ?? 1);
     }
   }
 
-  // Live TUI Mirror Playwright Browser E2E (existing messages + bidirectional send + live SSE sync)
-  const mirrorTranscriptPath = path.join(suiteRoot, "mirror-transcript.json");
+  // Live TUI Mirror Playwright Browser E2E (Rex-native capture + bidirectional send + live SSE sync)
   fs.writeFileSync(
-    mirrorTranscriptPath,
-    JSON.stringify({
-      session: { atuin_id: "atuin-e2e-1", harness: "antigravity", title: "Live TUI Session", cwd: "/tmp/e2e-tui" },
-      messages: [
-        { role: "user", content: [{ type: "text", text: "EXISTING_TUI_PROMPT" }] },
-        { role: "assistant", content: [{ type: "text", text: "EXISTING_TUI_REPLY" }] },
-      ],
-    }),
+    mirrorCapturePath,
+    "❯ EXISTING_TUI_PROMPT\nEXISTING_TUI_REPLY\n",
     "utf8",
   );
-  const atuinShim = path.join(rexShimDir, "atuin");
-  fs.writeFileSync(
-    atuinShim,
-    `#!/usr/bin/env python3
-import json, sys
-args = sys.argv[1:]
-data = json.load(open(${JSON.stringify(mirrorTranscriptPath)}))
-if args[:2] == ["threads", "list"]:
-    print(json.dumps([data["session"]]))
-    sys.exit(0)
-if args[:2] == ["threads", "show"]:
-    print(json.dumps(data))
-    sys.exit(0)
-sys.exit(1)
-`,
-    "utf8",
-  );
-  fs.chmodSync(atuinShim, 0o755);
 
   const mirrorProc = spawn(
     isolatedRexChat,
@@ -548,12 +537,11 @@ sys.exit(1)
     assert(sendLogTxt.includes("send-key -s session:e2e-1 -b block:e2e-tui-1 enter"), `Expected enter key in mirror-send.log: ${sendLogTxt}`);
 
     // Simulate TUI responding and verify live SSE sync in browser without reload
-    const updatedTranscript = JSON.parse(fs.readFileSync(mirrorTranscriptPath, "utf8"));
-    updatedTranscript.messages.push(
-      { role: "user", content: [{ type: "text", text: "FROM_REX_CHAT_UI" }] },
-      { role: "assistant", content: [{ type: "text", text: "LIVE_TUI_SYNC_REPLY" }] },
+    fs.writeFileSync(
+      mirrorCapturePath,
+      "❯ EXISTING_TUI_PROMPT\nEXISTING_TUI_REPLY\n❯ FROM_REX_CHAT_UI\nLIVE_TUI_SYNC_REPLY\n",
+      "utf8",
     );
-    fs.writeFileSync(mirrorTranscriptPath, JSON.stringify(updatedTranscript), "utf8");
     await page.waitForFunction(
       () => document.body.innerText.includes("LIVE_TUI_SYNC_REPLY"),
       null,

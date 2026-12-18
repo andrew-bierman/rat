@@ -2,8 +2,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { parseCliArgs } from "../src/cli";
 import type { ChatStateSnapshot } from "../src/server";
 import {
-  convertAtuinMessagesToHistory,
+  parseTerminalCaptureToHistory,
   startMirrorBridgeServer,
+  stripAnsi,
   type MirrorTranscript,
   type MirrorTransport,
 } from "../src/tui-mirror";
@@ -17,35 +18,21 @@ afterEach(() => {
 });
 
 describe("Live TUI Mirror (tui-mirror)", () => {
-  test("convertAtuinMessagesToHistory pairs user & assistant turns and tracks trailing user prompt", () => {
-    const completed = convertAtuinMessagesToHistory([
-      { role: "attachment", content: [] },
-      { role: "system", content: [] },
-      { role: "user", content: [{ type: "text", text: "First prompt" }] },
-      {
-        role: "assistant",
-        content: [
-          { type: "thinking", text: "hidden" },
-          { type: "tool_call", name: "Bash" },
-          { type: "text", text: "First reply" },
-        ],
-      },
-      { role: "user", content: [{ type: "text", text: "Second prompt" }] },
-      { role: "assistant", content: [{ type: "tool_call", name: "Read" }] },
-    ]);
-    expect(completed.trailingUserPrompt).toBeNull();
-    expect(completed.history).toEqual([
-      { prompt: "First prompt", reply: "First reply" },
-      { prompt: "Second prompt", reply: "> Tool: `Read`" },
-    ]);
+  test("stripAnsi and parseTerminalCaptureToHistory parse prompt turns, trailing prompts, and plain captures", () => {
+    const ansi = "\x1b[32m❯ First prompt\x1b[0m\r\nFirst reply line 1\r\nFirst reply line 2\r\n❯ Second prompt\r\n";
+    expect(stripAnsi(ansi)).toBe("❯ First prompt\r\nFirst reply line 1\r\nFirst reply line 2\r\n❯ Second prompt\r\n");
 
-    const pending = convertAtuinMessagesToHistory([
-      { role: "user", content: [{ type: "text", text: "Done prompt" }] },
-      { role: "assistant", content: [{ type: "text", text: "Done reply" }] },
-      { role: "user", content: [{ type: "text", text: "Waiting prompt" }] },
+    const parsed = parseTerminalCaptureToHistory(ansi);
+    expect(parsed.history).toEqual([
+      { prompt: "First prompt", reply: "First reply line 1\nFirst reply line 2" },
     ]);
-    expect(pending.history).toEqual([{ prompt: "Done prompt", reply: "Done reply" }]);
-    expect(pending.trailingUserPrompt).toBe("Waiting prompt");
+    expect(parsed.trailingUserPrompt).toBe("Second prompt");
+
+    const fallback = parseTerminalCaptureToHistory("Plain terminal output\nwithout prompt markers\n");
+    expect(fallback.trailingUserPrompt).toBeNull();
+    expect(fallback.history).toEqual([
+      { prompt: "(terminal)", reply: "Plain terminal output\nwithout prompt markers" },
+    ]);
   });
 
   test("parseCliArgs parses mirror subcommand flags", () => {
@@ -59,8 +46,6 @@ describe("Live TUI Mirror (tui-mirror)", () => {
       "agy",
       "--cwd",
       "/tmp/repo",
-      "--thread",
-      "01a2",
       "--transparent",
       "--theme",
       "nord",
@@ -73,27 +58,23 @@ describe("Live TUI Mirror (tui-mirror)", () => {
     expect(parsed.rexBlock).toBe("block:2");
     expect(parsed.agentName).toBe("agy");
     expect(parsed.cwd).toBe("/tmp/repo");
-    expect(parsed.threadId).toBe("01a2");
     expect(parsed.transparent).toBe(true);
     expect(parsed.theme).toBe("nord");
     expect(parsed.port).toBe(4567);
     expect(parsed.serveOnly).toBe(true);
   });
 
-  test("startMirrorBridgeServer reads existing history, relays send/stop/focus, and streams updates over SSE", async () => {
+  test("startMirrorBridgeServer reads existing rex capture, relays send/stop/focus, and streams updates over SSE", async () => {
     const pasted: string[] = [];
     let enters = 0;
     let interrupts = 0;
     let focuses = 0;
 
     let transcript: MirrorTranscript = {
-      threadId: "thread-1",
       title: "Canal AI",
-      harness: "antigravity",
-      messages: [
-        { role: "user", content: [{ type: "text", text: "Hello TUI" }] },
-        { role: "assistant", content: [{ type: "text", text: "Hi from TUI" }] },
-      ],
+      agent: "agy",
+      rawText: "❯ Hello TUI\nHi from TUI\n",
+      busy: false,
     };
 
     const transport: MirrorTransport = {
@@ -131,7 +112,7 @@ describe("Live TUI Mirror (tui-mirror)", () => {
     const stateRes = await fetch(`${bridge.origin}/api/state`, { headers });
     expect(stateRes.status).toBe(200);
     const snap = (await stateRes.json()) as ChatStateSnapshot;
-    expect(snap.session).toBe("antigravity: Canal AI");
+    expect(snap.session).toBe("agy: Canal AI");
     expect(snap.history).toEqual([{ prompt: "Hello TUI", reply: "Hi from TUI" }]);
 
     // Send via mirror bridge -> pastes & presses enter in live TUI
@@ -145,14 +126,11 @@ describe("Live TUI Mirror (tui-mirror)", () => {
     expect(pasted).toEqual(["Check status[31m"]);
     expect(enters).toBe(1);
 
-    // Simulate TUI responding in Atuin transcript
+    // Simulate TUI responding in rex capture
     transcript = {
       ...transcript,
-      messages: [
-        ...transcript.messages,
-        { role: "user", content: [{ type: "text", text: "Check status[31m" }] },
-        { role: "assistant", content: [{ type: "text", text: "All green!" }] },
-      ],
+      rawText: "❯ Hello TUI\nHi from TUI\n❯ Check status[31m\nAll green!\n",
+      busy: false,
     };
 
     await new Promise((r) => setTimeout(r, 70));

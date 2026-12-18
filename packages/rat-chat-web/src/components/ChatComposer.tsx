@@ -155,9 +155,9 @@ export function ChatComposer({
   const totalBytes = totalAttachmentBytes(attachments);
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 pb-4 pt-1">
+    <div className="mx-auto w-full max-w-3xl px-2 pb-2 pt-1 sm:px-4 sm:pb-4">
       <form
-        className="rat-glass-surface rounded-[10px] p-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring"
+        className="rat-glass-surface rounded-[10px] p-2 sm:p-2.5 transition-shadow focus-within:ring-2 focus-within:ring-ring"
         onSubmit={handleSubmit}
       >
         {attachments.length > 0 && (
@@ -343,7 +343,7 @@ export function ChatComposer({
             {isTurnActive ? (
               <Button
                 aria-label="Stop generation"
-                className="h-7 rounded-md px-2.5 text-xs"
+                className="h-8 rounded-md px-2.5 text-xs"
                 disabled={!stopEnabled}
                 onClick={(e) => {
                   if (!isTrustedClick(e.nativeEvent) || !stopEnabled) return;
@@ -359,7 +359,7 @@ export function ChatComposer({
             ) : (
               <Button
                 aria-label="Send message"
-                className="h-7 w-7 rounded-md p-0"
+                className="size-8 rounded-md p-0"
                 disabled={!sendEnabled}
                 size="icon"
                 type="submit"

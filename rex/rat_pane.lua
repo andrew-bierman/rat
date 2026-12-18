@@ -1,4 +1,13 @@
 -- Rex Chat actions for the PixelGUI renderer.
+local function is_callable(v)
+  if type(v) == "function" then return true end
+  if type(v) == "table" then
+    local mt = getmetatable(v)
+    return type(mt) == "table" and type(mt.__call) == "function"
+  end
+  return false
+end
+
 local function expand_home(path)
   if type(path) ~= "string" then return path end
   local home = os.getenv("HOME")
@@ -111,17 +120,6 @@ local BUILTIN_BY_KEY = {}
 for _, spec in ipairs(BUILTIN_AGENTS) do
   BUILTIN_BY_KEY[spec.key] = spec
 end
-
-local HARNESS_TO_AGENT = {
-  antigravity = "agy",
-  ["claude-code"] = "claude",
-  codex = "codex",
-  opencode = "opencode",
-  pi = "pi",
-  copilot = "copilot",
-  kiro = "kiro",
-  vibe = "vibe",
-}
 
 local function copy_command_with_resolved_bin(cmd)
   if type(cmd) ~= "table" or #cmd == 0 then return nil end
@@ -242,7 +240,7 @@ return function(options)
   end
 
   local function snapshot_process_table()
-    if type(rex.exec) ~= "function" then
+    if not is_callable(rex.exec) then
       return nil
     end
     local ok, res, err = pcall(rex.exec, { "ps", "-eo", "pid=,ppid=,comm=" }, { timeout = 2 })
@@ -330,14 +328,20 @@ return function(options)
 
     local cwd = (type(info.cwd) == "string" and info.cwd ~= "") and info.cwd or nil
     local candidates = {}
-    if type(info.foreground) == "table" then
-      candidates[#candidates + 1] = info.foreground.name
-      candidates[#candidates + 1] = info.foreground.argv0
+    local function push_proc_candidates(proc)
+      if type(proc) ~= "table" then return end
+      candidates[#candidates + 1] = proc.name
+      candidates[#candidates + 1] = proc.argv0
+      candidates[#candidates + 1] = proc.script
+      candidates[#candidates + 1] = proc.invoked_path
     end
-    if type(info.child) == "table" then
-      candidates[#candidates + 1] = info.child.name
-      candidates[#candidates + 1] = info.child.argv0
+    push_proc_candidates(info.foreground)
+    if type(info.ancestors) == "table" then
+      for _, anc in ipairs(info.ancestors) do
+        push_proc_candidates(anc)
+      end
     end
+    push_proc_candidates(info.child)
 
     local recognized_agent = nil
     for _, raw in ipairs(candidates) do
@@ -369,7 +373,7 @@ return function(options)
   local function discover_sessions()
     local root = sessions_root_dir()
     local sessions = {}
-    if type(rex.exec) ~= "function" then
+    if not is_callable(rex.exec) then
       return sessions
     end
     local ok, res, err = pcall(rex.exec, { "ls", "-1", root }, { timeout = 3 })
@@ -391,61 +395,6 @@ return function(options)
       end
     end
     return sessions
-  end
-
-  local function discover_atuin_threads(limit, force)
-    local threads = {}
-    if not force and options.atuin_threads ~= true then
-      return threads
-    end
-    if type(rex.exec) ~= "function" or type(rex.json) ~= "table" or type(rex.json.decode) ~= "function" then
-      return threads
-    end
-    local atuin_bin = find_binary("atuin")
-    if not atuin_bin then
-      return threads
-    end
-    local ok, res, err = pcall(rex.exec, {
-      atuin_bin,
-      "threads",
-      "list",
-      "--this-host",
-      "--exclude-subagents",
-      "--limit",
-      tostring(limit or 100),
-      "--style",
-      "json",
-    }, { timeout = 3 })
-    if not ok or err or not res then
-      return threads
-    end
-    local out = type(res) == "table" and res.stdout or (type(res) == "string" and res or "")
-    if type(out) ~= "string" or out == "" then
-      return threads
-    end
-    local ok_json, decoded = pcall(rex.json.decode, out)
-    if not ok_json or type(decoded) ~= "table" then
-      return threads
-    end
-    for _, row in ipairs(decoded) do
-      if type(row) == "table" and type(row.atuin_id) == "string" and row.atuin_id ~= "" then
-        local harness = type(row.harness) == "string" and row.harness or ""
-        local agent_key = HARNESS_TO_AGENT[harness]
-        if agent_key then
-          threads[#threads + 1] = {
-            atuin_id = row.atuin_id,
-            session_id = type(row.session_id) == "string" and row.session_id or nil,
-            harness = harness,
-            agent_key = agent_key,
-            title = type(row.title) == "string" and row.title or nil,
-            preview = type(row.preview) == "string" and row.preview or nil,
-            cwd = (type(row.cwd) == "string" and row.cwd ~= "") and row.cwd or nil,
-            message_count = type(row.message_count) == "number" and row.message_count or nil,
-          }
-        end
-      end
-    end
-    return threads
   end
 
   local function collect_blocks(node, seen, out, win_label)
@@ -555,6 +504,64 @@ return function(options)
     return "panel"
   end
 
+  local function resolve_window_id(session_id, block_id, ctx_window_id)
+    if type(ctx_window_id) == "string" and ctx_window_id ~= "" then
+      return ctx_window_id
+    end
+    if type(rex.call) ~= "function" or type(session_id) ~= "string" or type(block_id) ~= "string" then
+      return nil
+    end
+    local ok, view, err = pcall(rex.call, "session.view", { session_id = session_id })
+    if not ok or err or type(view) ~= "table" or type(view.windows) ~= "table" then
+      return nil
+    end
+    for _, w in ipairs(view.windows) do
+      if type(w) == "table" and type(w.window_id) == "string" and w.window_id ~= "" then
+        local win_blocks = {}
+        collect_blocks(w, {}, win_blocks, nil)
+        for _, b in ipairs(win_blocks) do
+          if b.block_id == block_id then
+            return w.window_id
+          end
+        end
+      end
+    end
+    return nil
+  end
+
+  local function is_compact_viewport(session_id, block_id, ctx_client_id)
+    local owner_client_id = nil
+    if type(rex.call) == "function" and type(session_id) == "string" and type(block_id) == "string" then
+      local ok, res, err = pcall(rex.call, "block.method", {
+        session_id = session_id,
+        block_id = block_id,
+        flavor = "com.superlogical.terminal",
+        method = "size",
+        params = {},
+      })
+      if ok and not err and type(res) == "table" then
+        if type(res.columns) == "number" and res.columns > 0 and res.columns < 85 then
+          return true
+        end
+        if type(res.owner) == "string" and res.owner ~= "" then
+          owner_client_id = res.owner
+        end
+      end
+    end
+    local target_client = (type(ctx_client_id) == "string" and ctx_client_id ~= "") and ctx_client_id or owner_client_id
+    if target_client and type(rex.call) == "function" then
+      local ok, res, err = pcall(rex.call, "client.list", {})
+      if ok and not err and type(res) == "table" and type(res.clients) == "table" then
+        for _, c in ipairs(res.clients) do
+          if type(c) == "table" and c.client_id == target_client and type(c.info) == "table" and c.info.platform == "ios" then
+            return true
+          end
+        end
+      end
+    end
+    return false
+  end
+
   local function open_panel_or_split(ctx, command, cwd, placement_arg, is_rex_chat)
     local block_options = {
       shell = "none",
@@ -576,12 +583,19 @@ return function(options)
     local target_placement = resolve_placement({ placement = placement_arg }, is_rex_chat)
     local result, err
     if target_placement == "panel" then
+      local effective_bounds = (options.panel_bounds == nil and is_compact_viewport(ctx.session_id, ctx.block_id, ctx.client_id))
+        and { 0, 0, 1, 1 }
+        or panel_bounds
       local layer_req = {
         session_id = ctx.session_id,
-        bounds = panel_bounds,
+        bounds = effective_bounds,
         focus = true,
         layout = layout,
       }
+      local win_id = resolve_window_id(ctx.session_id, ctx.block_id, ctx.window_id)
+      if win_id then
+        layer_req.window_id = win_id
+      end
       if type(rex.session) == "table" and type(rex.session.new_layer) == "function" then
         result, err = rex.session.new_layer(layer_req)
       else
@@ -626,10 +640,6 @@ return function(options)
     if args and type(args.cwd) == "string" and args.cwd ~= "" then
       command[#command + 1] = "--cwd"
       command[#command + 1] = args.cwd
-    end
-    if args and type(args.thread_id) == "string" and args.thread_id ~= "" then
-      command[#command + 1] = "--thread"
-      command[#command + 1] = args.thread_id
     end
     if options.transparent == true then
       command[#command + 1] = "--transparent"
@@ -708,33 +718,6 @@ return function(options)
     end
 
     return open_panel_or_split(ctx, command, args.cwd, args and args.placement, is_rex_chat)
-  end
-
-  local function append_atuin_thread_items(items, item_actions, limit, force)
-    for _, t in ipairs(discover_atuin_threads(limit, force)) do
-      local cmd = resolve_agent_command(t.agent_key)
-      if cmd then
-        local id = "atuin:" .. t.atuin_id
-        local t_state = session_state_dir("atuin_" .. t.atuin_id)
-        local t_action = file_exists(t_state .. "/sock") and "open" or "new"
-        local raw_title = (t.title and t.title ~= "") and t.title or (t.preview and t.preview:gsub("%s+", " "):sub(1, 72)) or t.atuin_id
-        local subtitle = t.harness .. (t.cwd and (" · " .. t.cwd) or "")
-        items[#items + 1] = {
-          id = id,
-          title = raw_title,
-          subtitle = subtitle,
-          detail = t_action == "open" and "live" or (t.message_count and (tostring(t.message_count) .. " msgs") or t.harness),
-          icon = "terminal",
-        }
-        item_actions[id] = {
-          action = t_action,
-          state = t_state,
-          agent = cmd,
-          cwd = t.cwd,
-          session_id = t.session_id,
-        }
-      end
-    end
   end
 
   local function run_rex_chat(ctx, args)
@@ -911,68 +894,12 @@ return function(options)
       }
     end
 
-    if options.atuin_threads == true then
-      append_atuin_thread_items(items, item_actions, options.atuin_limit or 100, false)
-    end
-
     if type(rex.ui) ~= "table" or type(rex.ui.pick) ~= "function" then
       error("rex.ui.pick is not available", 0)
     end
     local chosen = rex.ui.pick {
       title = "Rex Chat",
       placeholder = "Search sessions, agent panes, or start new…",
-      items = items,
-    }
-    if chosen == nil then
-      return nil
-    end
-
-    local chosen_id = type(chosen) == "table" and chosen.id or chosen
-    local target = item_actions[chosen_id]
-    if not target then
-      return nil
-    end
-
-    if target.action == "mirror" then
-      return launch_mirror(ctx, {
-        session_id = target.session_id,
-        block_id = target.block_id,
-        agent_name = target.agent_name,
-        cwd = target.cwd,
-        placement = args.placement,
-        theme = args.theme,
-      })
-    end
-
-    return launch(ctx, {
-      state = target.state,
-      placement = args.placement,
-      theme = args.theme,
-      agent = target.agent,
-      cwd = target.cwd,
-      session_id = target.session_id,
-      origin_block = target.origin_block,
-    }, target.action, true)
-  end
-
-  local function run_rex_chat_atuin(ctx, args)
-    args = args or {}
-    resolve_bin()
-    local allow_remote = (options.ssh == true)
-    if not ctx.session_id or not ctx.block_id or (ctx.server and not allow_remote) then
-      error("Choose a local Rex terminal pane", 0)
-    end
-
-    local items = {}
-    local item_actions = {}
-    append_atuin_thread_items(items, item_actions, options.atuin_limit or 100, true)
-
-    if type(rex.ui) ~= "table" or type(rex.ui.pick) ~= "function" then
-      error("rex.ui.pick is not available", 0)
-    end
-    local chosen = rex.ui.pick {
-      title = "Rex Chat · Atuin Threads",
-      placeholder = "Search Atuin threads to attach via ACP…",
       items = items,
     }
     if chosen == nil then
@@ -1015,15 +942,6 @@ return function(options)
     keywords = "rex chat ai agent acp agy claude codex pi opencode copilot kiro vibe cursor qwen",
     args = { state = "string?", placement = "string?", pick = "boolean?", theme = "string?" },
     run = run_rex_chat,
-  }
-  rex.action {
-    name = "rex_chat_atuin",
-    title = "Chat: Attach from Atuin Threads",
-    category = "Chat",
-    description = "Browse Atuin threads and attach Rex Chat to a thread via ACP session/resume or session/load.",
-    keywords = "rex chat atuin threads resume attach acp",
-    args = { placement = "string?", theme = "string?" },
-    run = run_rex_chat_atuin,
   }
   rex.action {
     name = "rex_chat_new",

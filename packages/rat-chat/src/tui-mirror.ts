@@ -11,54 +11,11 @@ import { stateSignature } from "./session-controller";
 const CSP_HEADER =
   "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src 'self'";
 
-export const AGENT_TO_ATUIN_HARNESS: Record<string, string> = {
-  agy: "antigravity",
-  claude: "claude-code",
-  codex: "codex",
-  opencode: "opencode",
-  pi: "pi",
-  copilot: "copilot",
-  kiro: "kiro",
-  vibe: "vibe",
-};
-
-export interface AtuinThreadSummary {
-  atuin_id: string;
-  session_id?: string;
-  harness: string;
-  cwd?: string;
-  title?: string;
-  preview?: string;
-  updated_at?: string;
-  message_count?: number;
-}
-
-export interface AtuinContentBlock {
-  type?: string;
-  text?: string;
-  name?: string;
-  [key: string]: unknown;
-}
-
-export interface AtuinMessage {
-  id?: string;
-  role?: string;
-  timestamp?: string;
-  content?: AtuinContentBlock[] | string;
-  stop_reason?: string;
-  [key: string]: unknown;
-}
-
-export interface AtuinThreadDetail {
-  session?: AtuinThreadSummary;
-  messages?: AtuinMessage[];
-}
-
 export interface MirrorTranscript {
-  threadId: string | null;
   title: string;
-  harness: string;
-  messages: AtuinMessage[];
+  agent: string;
+  rawText: string;
+  busy?: boolean;
 }
 
 export interface MirrorTransport {
@@ -171,28 +128,22 @@ function runProcess(
   });
 }
 
-export interface RexAtuinMirrorOptions {
+export interface RexTerminalMirrorOptions {
   sessionId: string;
   blockId: string;
   agent?: string;
   cwd?: string;
-  threadId?: string;
 }
 
-export class RexAtuinMirrorTransport implements MirrorTransport {
+export class RexTerminalMirrorTransport implements MirrorTransport {
   private readonly sessionId: string;
   private readonly blockId: string;
-  private readonly harness?: string;
-  private readonly cwd?: string;
-  private pinnedThreadId: string | null;
+  private readonly agent?: string;
 
-  constructor(options: RexAtuinMirrorOptions) {
+  constructor(options: RexTerminalMirrorOptions) {
     this.sessionId = options.sessionId;
     this.blockId = options.blockId;
-    const normalizedAgent = options.agent?.toLowerCase();
-    this.harness = normalizedAgent ? AGENT_TO_ATUIN_HARNESS[normalizedAgent] ?? normalizedAgent : undefined;
-    this.cwd = options.cwd ? path.resolve(options.cwd) : undefined;
-    this.pinnedThreadId = options.threadId ?? null;
+    this.agent = options.agent;
   }
 
   private rexBin(): string {
@@ -216,10 +167,6 @@ export class RexAtuinMirrorTransport implements MirrorTransport {
           ]
         : [];
     return resolveBinary("rex", fallbacks);
-  }
-
-  private atuinBin(): string {
-    return resolveBinary("atuin");
   }
 
   public async paste(text: string): Promise<void> {
@@ -251,68 +198,74 @@ export class RexAtuinMirrorTransport implements MirrorTransport {
     );
   }
 
-  private pickBestThread(rows: AtuinThreadSummary[]): AtuinThreadSummary | null {
-    if (!Array.isArray(rows) || rows.length === 0) return null;
-    const targetHarness = this.harness;
-    const targetCwd = this.cwd;
-
-    if (targetHarness && targetCwd) {
-      const exact = rows.find((r) => r.harness === targetHarness && r.cwd === targetCwd);
-      if (exact) return exact;
-      const prefix = rows.find(
-        (r) =>
-          r.harness === targetHarness &&
-          typeof r.cwd === "string" &&
-          (r.cwd.startsWith(targetCwd + "/") || targetCwd.startsWith(r.cwd + "/")),
-      );
-      if (prefix) return prefix;
-    }
-    if (targetHarness) {
-      const byHarness = rows.find((r) => r.harness === targetHarness);
-      if (byHarness) return byHarness;
-    }
-    if (targetCwd) {
-      const byCwd = rows.find((r) => r.cwd === targetCwd);
-      if (byCwd) return byCwd;
-    }
-    return rows[0] ?? null;
-  }
-
   public async readTranscript(): Promise<MirrorTranscript | null> {
-    const atuin = this.atuinBin();
+    const rex = this.rexBin();
     try {
-      if (!this.pinnedThreadId) {
-        const listRaw = await runProcess(atuin, [
-          "threads",
-          "list",
-          "--this-host",
-          "--exclude-subagents",
-          "--limit",
-          "50",
-          "--style",
-          "json",
-        ]);
-        const rows = JSON.parse(listRaw) as unknown;
-        if (!Array.isArray(rows)) return null;
-        const best = this.pickBestThread(rows as AtuinThreadSummary[]);
-        if (!best?.atuin_id) return null;
-        this.pinnedThreadId = best.atuin_id;
+      const captured = await runProcess(rex, [
+        "capture",
+        "-s",
+        this.sessionId,
+        "-b",
+        this.blockId,
+        "--trim",
+        "--unwrap",
+      ]);
+
+      let title = this.agent ? `${this.agent} · ${this.blockId}` : this.blockId;
+      try {
+        const titleBody = JSON.stringify({
+          session_id: this.sessionId,
+          block_id: this.blockId,
+          flavor: "com.superlogical.terminal",
+          method: "title",
+          params: {},
+        });
+        const titleRaw = await runProcess(
+          rex,
+          ["api", "call", "--session", this.sessionId, "block.method", "-"],
+          titleBody,
+          2000,
+        );
+        const parsedTitle = JSON.parse(titleRaw) as { title?: unknown };
+        if (typeof parsedTitle.title === "string" && parsedTitle.title.trim()) {
+          title = parsedTitle.title.trim();
+        }
+      } catch {
+        // Ignore title lookup failures
       }
 
-      const showRaw = await runProcess(atuin, [
-        "threads",
-        "show",
-        this.pinnedThreadId,
-        "--style",
-        "json",
-      ]);
-      const detail = JSON.parse(showRaw) as AtuinThreadDetail;
-      const messages = Array.isArray(detail.messages) ? detail.messages : [];
+      let busy = false;
+      try {
+        const statusBody = JSON.stringify({
+          session_id: this.sessionId,
+          block_id: this.blockId,
+          flavor: "com.superlogical.terminal",
+          method: "program_status",
+          params: {},
+        });
+        const statusRaw = await runProcess(
+          rex,
+          ["api", "call", "--session", this.sessionId, "block.method", "-"],
+          statusBody,
+          2000,
+        );
+        const parsedStatus = JSON.parse(statusRaw) as { statuses?: Array<{ status?: unknown }> };
+        if (Array.isArray(parsedStatus.statuses)) {
+          busy = parsedStatus.statuses.some(
+            (s) =>
+              typeof s?.status === "string" &&
+              /working|running|busy|thinking/i.test(s.status),
+          );
+        }
+      } catch {
+        // Ignore status lookup failures
+      }
+
       return {
-        threadId: this.pinnedThreadId,
-        title: detail.session?.title ?? this.pinnedThreadId,
-        harness: detail.session?.harness ?? this.harness ?? "tui",
-        messages,
+        title,
+        agent: this.agent ?? "tui",
+        rawText: captured,
+        busy,
       };
     } catch {
       return null;
@@ -320,69 +273,64 @@ export class RexAtuinMirrorTransport implements MirrorTransport {
   }
 }
 
-export function extractAtuinMessageText(msg: AtuinMessage): string {
-  if (typeof msg.content === "string") {
-    return msg.content.trim();
-  }
-  if (!Array.isArray(msg.content)) {
-    return "";
-  }
-  const textParts: string[] = [];
-  const toolNotes: string[] = [];
-  for (const blk of msg.content) {
-    if (!blk || typeof blk !== "object") continue;
-    if ((blk.type === "text" || blk.type === "summary") && typeof blk.text === "string" && blk.text.trim()) {
-      textParts.push(blk.text.trim());
-    } else if (blk.type === "tool_call" && typeof blk.name === "string" && blk.name.trim()) {
-      toolNotes.push(`> Tool: \`${blk.name.trim()}\``);
-    }
-  }
-  if (textParts.length > 0) {
-    return textParts.join("\n\n");
-  }
-  return toolNotes.join("\n");
+export function stripAnsi(text: string): string {
+  // Strip CSI, OSC, and 2-byte ESC sequences
+  return text
+    .replace(/\x1b\][^\x07\x1b]*(?:\x07|\x1b\\)/g, "")
+    .replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")
+    .replace(/\x1b[@-Z\\-_]/g, "");
 }
 
-export function convertAtuinMessagesToHistory(messages: AtuinMessage[]): {
+const PROMPT_LINE_RE = /^(?:❯|›|>|You:|User:)\s+(.+)$/;
+
+export function parseTerminalCaptureToHistory(rawText: string): {
   history: ReplayTurn[];
   trailingUserPrompt: string | null;
 } {
+  const cleaned = stripAnsi(rawText)
+    .replaceAll("\r\n", "\n")
+    .replaceAll("\r", "\n")
+    .replace(/[ \t\n]+$/, "");
+  if (!cleaned.trim()) {
+    return { history: [], trailingUserPrompt: null };
+  }
+
+  const lines = cleaned.split("\n");
+  const hasPromptMarker = lines.some((line) => PROMPT_LINE_RE.test(line.trimEnd()));
+  if (!hasPromptMarker) {
+    return {
+      history: [{ prompt: "(terminal)", reply: cleaned }],
+      trailingUserPrompt: null,
+    };
+  }
+
   const history: ReplayTurn[] = [];
   let currentPrompt: string | null = null;
-  let replyChunks: string[] = [];
+  let replyLines: string[] = [];
 
   const flushTurn = () => {
     if (currentPrompt !== null) {
       history.push({
         prompt: currentPrompt,
-        reply: replyChunks.join("\n\n"),
+        reply: replyLines.join("\n").trim(),
       });
       currentPrompt = null;
-      replyChunks = [];
+      replyLines = [];
     }
   };
 
-  for (const msg of messages) {
-    if (!msg || typeof msg !== "object") continue;
-    const role = msg.role;
-    if (role === "attachment" || role === "system" || role === "ai-title" || role === "tool") {
-      continue;
-    }
-    const text = extractAtuinMessageText(msg);
-    if (!text) continue;
-
-    if (role === "user") {
+  for (const line of lines) {
+    const match = PROMPT_LINE_RE.exec(line.trimEnd());
+    if (match) {
       flushTurn();
-      currentPrompt = text;
-    } else if (role === "assistant" || role === "away_summary") {
-      if (currentPrompt === null) {
-        currentPrompt = "(session)";
-      }
-      replyChunks.push(text);
+      currentPrompt = match[1].trim();
+    } else if (currentPrompt !== null) {
+      replyLines.push(line);
     }
   }
 
-  if (currentPrompt !== null && replyChunks.length === 0) {
+  const trailingReply = replyLines.join("\n").trim();
+  if (currentPrompt !== null && trailingReply === "") {
     return { history, trailingUserPrompt: currentPrompt };
   }
   flushTurn();
@@ -471,7 +419,9 @@ export async function startMirrorBridgeServer(options: MirrorBridgeOptions): Pro
   let status = "Mirrored to live TUI";
   let revision = 0;
   let submission: ChatStateSnapshot["submission"] = null;
-  let localSentBaselineCount = -1;
+  let turnActive = false;
+  let localSentBaselineCapture = "";
+  let lastRawText = "";
   const listeners = new Set<() => void>();
 
   function notifyListeners(): void {
@@ -489,7 +439,19 @@ export async function startMirrorBridgeServer(options: MirrorBridgeOptions): Pro
       history,
       pending,
       pending_files: 0,
-      turn: null,
+      turn: turnActive
+        ? {
+            id: "mirror",
+            active: true,
+            stopping: false,
+            stop_reason: null,
+            error: null,
+            cursor: 0,
+            dropped: false,
+            events: [],
+            permissions: [],
+          }
+        : null,
       offers: [],
       revision,
       submission,
@@ -503,23 +465,29 @@ export async function startMirrorBridgeServer(options: MirrorBridgeOptions): Pro
       try {
         const transcript = await transport.readTranscript();
         if (!transcript) return;
-        sessionLabel = `${transcript.harness}: ${transcript.title}`;
-        const converted = convertAtuinMessagesToHistory(transcript.messages);
+        sessionLabel = `${transcript.agent}: ${transcript.title}`;
+        const converted = parseTerminalCaptureToHistory(transcript.rawText);
+        const busy = Boolean(transcript.busy);
         const changed =
+          transcript.rawText !== lastRawText ||
           converted.history.length !== history.length ||
-          converted.history[converted.history.length - 1]?.reply !== history[history.length - 1]?.reply;
+          converted.history[converted.history.length - 1]?.reply !== history[history.length - 1]?.reply ||
+          busy !== turnActive;
+        lastRawText = transcript.rawText;
         history = converted.history;
+        turnActive = busy;
 
         if (converted.trailingUserPrompt !== null) {
           pending = converted.trailingUserPrompt;
+          turnActive = true;
           status = "Waiting for TUI reply…";
-        } else if (pending !== null && localSentBaselineCount >= 0 && history.length > localSentBaselineCount) {
+        } else if (pending !== null && transcript.rawText !== localSentBaselineCapture) {
           pending = null;
-          localSentBaselineCount = -1;
+          localSentBaselineCapture = "";
           submission = "complete";
-          status = "Mirrored to live TUI";
+          status = busy ? "Working in live TUI…" : "Mirrored to live TUI";
         } else if (changed && pending === null) {
-          status = "Mirrored to live TUI";
+          status = busy ? "Working in live TUI…" : "Mirrored to live TUI";
         }
         if (changed) {
           revision += 1;
@@ -701,8 +669,9 @@ export async function startMirrorBridgeServer(options: MirrorBridgeOptions): Pro
           return jsonResponse(400, { error: "Enter a message." });
         }
 
-        localSentBaselineCount = history.length;
+        localSentBaselineCapture = lastRawText;
         pending = clean;
+        turnActive = true;
         submission = null;
         status = "Sent to live TUI…";
         revision += 1;
@@ -717,7 +686,8 @@ export async function startMirrorBridgeServer(options: MirrorBridgeOptions): Pro
             await transport.pressEnter();
           } catch (err) {
             pending = null;
-            localSentBaselineCount = -1;
+            turnActive = false;
+            localSentBaselineCapture = "";
             submission = "rejected";
             status = err instanceof Error ? err.message : "Failed to send to TUI";
             revision += 1;

@@ -126,23 +126,23 @@ assert(actions.rat_chat == nil, "rat_chat should not be registered")
 assert(actions.rat_pane_new == nil, "rat_pane_new should not be registered")
 assert(actions.rat_pane_open == nil, "rat_pane_open should not be registered")
 
--- Case E: rex/rex-chat.lua loads cleanly and registers only rex_chat, rex_chat_atuin, rex_chat_new, rex_chat_open
+-- Case E: rex/rex-chat.lua loads cleanly and registers only rex_chat, rex_chat_new, rex_chat_open
 actions = {}
 reg_counts = {}
 local rex_chat_mod = dofile(repo_root .. "/rex/rex-chat.lua")
 assert(type(rex_chat_mod) == "table" and type(rex_chat_mod.setup) == "function")
 rex_chat_mod.setup({ transparent = true })
-assert(actions.rex_chat and actions.rex_chat_atuin and actions.rex_chat_new and actions.rex_chat_open)
+assert(actions.rex_chat and actions.rex_chat_atuin == nil and actions.rex_chat_new and actions.rex_chat_open)
 local total_registered = 0
 for name, count in pairs(reg_counts) do
   assert(
-    name == "rex_chat" or name == "rex_chat_atuin" or name == "rex_chat_new" or name == "rex_chat_open",
+    name == "rex_chat" or name == "rex_chat_new" or name == "rex_chat_open",
     "unexpected action: " .. tostring(name)
   )
   assert(count == 1, "expected " .. name .. " registered once, got " .. tostring(count))
   total_registered = total_registered + 1
 end
-assert(total_registered == 4, "expected exactly 4 actions, got " .. tostring(total_registered))
+assert(total_registered == 3, "expected exactly 3 actions, got " .. tostring(total_registered))
 LUA
 echo "PASS: pixel mode, ssh/transparent, init.lua, rex-chat.lua"
 
@@ -244,7 +244,11 @@ rex = {
       return view_tree, nil
     end
     if method == "block.method" then
-      assert(params.flavor == "com.superlogical.terminal" and params.method == "process")
+      assert(params.flavor == "com.superlogical.terminal")
+      if params.method == "size" then
+        return { columns = 120, owner = "client:mac" }, nil
+      end
+      assert(params.method == "process")
       return block_procs[params.block_id], nil
     end
     return { ok = true }, nil
@@ -353,12 +357,6 @@ for _, item in ipairs(items) do
     assert(item.subtitle == "/Users/test/repo-agy")
     has_agy_pane = true
   end
-  if item.id == "atuin:01a284d6ecb6755db9c88174d6333ead" then
-    assert(item.title == "Board Beads Ralph Review")
-    assert(item.subtitle == "opencode · /Users/test/board-beads")
-    assert(item.detail == "2 msgs")
-    has_atuin_thread = true
-  end
   if item.id == "new:agy" then
     assert(item.title == "+ New Antigravity (agy) ACP Chat")
     has_new_agy = true
@@ -385,37 +383,13 @@ end
 assert(has_attach, "missing attach item in picker")
 assert(has_pane, "missing running agent pane item in picker")
 assert(has_agy_pane, "missing login-descendant agy pane item in picker")
-assert(not has_atuin_thread, "Atuin threads should be opt-in in rex_chat by default")
 assert(has_new_agy, "missing + New Antigravity (agy) ACP Chat item in picker")
 assert(has_new_oc, "missing + New OpenCode ACP Chat item in picker")
 assert(has_new_pi, "missing + New Pi ACP Chat item in picker")
 assert(has_new_copilot, "missing + New Copilot ACP Chat item in picker")
 assert(not has_new_gem, "unexpected + New Gemini ACP Chat item in picker")
 assert(not has_uninstalled, "uninstalled built-in presets should not appear in picker")
-
--- Pick an Atuin thread via rex_chat_atuin -> launches with --session-id
-next_pick = { id = "atuin:01a284d6ecb6755db9c88174d6333ead" }
-actions.rex_chat_atuin.run({ session_id = "s1", block_id = "block:shell" }, {})
-local c_atuin = calls[#calls].params.layout.block.options.command
-assert(c_atuin[6] == "--origin-block" and c_atuin[7] == "block:shell")
-assert(c_atuin[8] == "--session-id" and c_atuin[9] == "ses_d7b29134effeC3iSNv0zxOEkbk",
-  "expected --session-id forwarded when picking Atuin thread via rex_chat_atuin")
-assert(c_atuin[10] == "--" and type(c_atuin[11]) == "string" and c_atuin[11]:match("/opencode$") and c_atuin[12] == "acp",
-  "expected opencode acp command after --session-id")
-
--- Opt-in atuin_threads = true surfaces Atuin threads in rex_chat
-pick_requests = {}
-next_pick = nil
-rat_pane({ atuin_threads = true })
-actions.rex_chat.run({ session_id = "s1", block_id = "block:shell" }, {})
-local has_optin_atuin = false
-for _, item in ipairs(pick_requests[1].items) do
-  if item.id == "atuin:01a284d6ecb6755db9c88174d6333ead" then
-    has_optin_atuin = true
-  end
-end
-assert(has_optin_atuin, "expected Atuin thread in rex_chat when atuin_threads = true")
-rat_pane({})
+assert(actions.rex_chat_atuin == nil, "rex_chat_atuin should be removed (Rex-only)")
 
 -- Pick + New Antigravity (agy) ACP Chat -> launches mise shim agy acp
 next_pick = { id = "new:agy" }
@@ -628,3 +602,87 @@ assert(cmd[7] == "--agent" and cmd[8] == "codex", "expected --agent codex")
 assert(cmd[9] == "--cwd" and cmd[10] == "/Users/test/other", "expected --cwd /Users/test/other")
 LUA
 echo "PASS: cross-session pane discovery and mirror session targeting"
+
+# 8. Test callable-table rex.exec, window_id resolution, and compact/iOS full-screen bounds
+env -i \
+  HOME="$scratch/chat_home" \
+  XDG_DATA_HOME="$scratch/xdg_data" \
+  PATH="$scratch/path_bin:/usr/bin:/bin" \
+  TMPDIR="$TMPDIR" \
+  "$lua_bin" - "$repo_root" "$scratch" <<'LUA'
+local repo_root, scratch = arg[1], arg[2]
+local actions, calls, pick_requests = {}, {}, {}
+local viewport_cols = 48
+local client_platform = "ios"
+
+rex = {
+  action = function(spec) actions[spec.name] = spec end,
+  ui = {
+    pick = function(req)
+      pick_requests[#pick_requests + 1] = req
+      return { id = "pane:sess-1:block:agy-login" }
+    end,
+  },
+  exec = setmetatable({}, {
+    __call = function(_, argv)
+      if argv[1] == "ls" then
+        return { stdout = "saved_sess\n", status = 0 }, nil
+      end
+      if argv[1] == "ps" then
+        return { stdout = "  100 1 login\n  200 100 agy\n", status = 0 }, nil
+      end
+      return { stdout = "", status = 0 }, nil
+    end,
+  }),
+  call = function(method, params)
+    calls[#calls + 1] = { method = method, params = params }
+    if method == "session.list" then
+      return { sessions = { { session_id = "sess-1", label = "Mobile" } } }, nil
+    end
+    if method == "session.view" then
+      return {
+        windows = {
+          {
+            window_id = "win:mobile-1",
+            label = "Phone Tab",
+            layout = { block = { id = "block:agy-login" } },
+          },
+        },
+      }, nil
+    end
+    if method == "block.method" then
+      if params.method == "size" then
+        return { columns = viewport_cols, owner = "client:ios-1" }, nil
+      end
+      return { foreground = { pid = 100, name = "login" }, cwd = "/Users/test/mobile" }, nil
+    end
+    if method == "client.list" then
+      return {
+        clients = {
+          { client_id = "client:ios-1", info = { platform = client_platform } },
+        },
+      }, nil
+    end
+    return { ok = true }, nil
+  end,
+}
+local rat_pane = dofile(repo_root .. "/rex/rat_pane.lua")
+rat_pane({})
+
+actions.rex_chat.run({ session_id = "sess-1", block_id = "block:agy-login" }, { pick = true })
+assert(#pick_requests == 1, "expected picker request")
+local found_saved, found_agy = false, false
+for _, item in ipairs(pick_requests[1].items) do
+  if item.id:match("saved_sess$") then found_saved = true end
+  if item.id == "pane:sess-1:block:agy-login" then found_agy = true end
+end
+assert(found_saved, "expected discover_sessions to work when rex.exec is a callable table")
+assert(found_agy, "expected snapshot_process_table to work when rex.exec is a callable table")
+
+local layer_call = calls[#calls]
+assert(layer_call.method == "session.new_layer", "expected session.new_layer")
+assert(layer_call.params.window_id == "win:mobile-1", "expected resolved window_id win:mobile-1, got " .. tostring(layer_call.params.window_id))
+local b = layer_call.params.bounds
+assert(b[1] == 0 and b[2] == 0 and b[3] == 1 and b[4] == 1, "expected full-screen [0,0,1,1] bounds on compact/iOS viewport")
+LUA
+echo "PASS: callable rex.exec, window_id resolution, and compact/iOS bounds"
