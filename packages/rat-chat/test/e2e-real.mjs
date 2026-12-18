@@ -81,6 +81,31 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
+async function killAndWait(proc) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) return;
+  try {
+    proc.kill("SIGTERM");
+  } catch {
+    return;
+  }
+  await new Promise((resolve) => {
+    const t = setTimeout(() => {
+      if (proc.exitCode === null && proc.signalCode === null) {
+        try {
+          proc.kill("SIGKILL");
+        } catch {
+          // ignore
+        }
+      }
+      resolve();
+    }, 3000);
+    proc.once("exit", () => {
+      clearTimeout(t);
+      resolve();
+    });
+  });
+}
+
 function findBlockInView(node, blockId) {
   if (!node || typeof node !== "object") return false;
   if (node.id === blockId || node.block_id === blockId) return true;
@@ -265,42 +290,43 @@ sys.exit(1)
   const shimVerifyLog = path.join(suiteRoot, "electron-verify.log");
   writeFakeElectronScript(fakeElectron, shimVerifyLog, { stayAlive: false });
 
-  // --origin-block binding + owner detachment
-  const newProc = spawn(
-    isolatedRexChat,
-    ["new", stateDir, "--owner", ownerBin, "--origin-block", "block:e2e-source-1", "--", python3Bin, acpAgent],
-    {
-      env: {
-        ...testEnv,
-        PIXEL_PACKAGE_DIR: fakePixelPkg,
-        PIXEL_ELECTRON_APP: fakeElectron,
-      },
-      stdio: ["ignore", "pipe", "pipe"],
-    },
-  );
-  let newStderr = "";
-  newProc.stderr.on("data", (d) => {
-    newStderr += d.toString();
-  });
-  const newCode = await new Promise((resolve) => newProc.once("exit", resolve));
-  assert.equal(newCode, 0, `rex-chat new failed (${newCode}): ${newStderr}`);
-  assert(fs.existsSync(path.join(stateDir, "sock")), "Owner socket should exist after rex-chat new");
-
-  const discovered = JSON.parse(execFileSync(ownerBin, [stateDir, "discover"], { env: testEnv, encoding: "utf8" }));
-  assert.equal(discovered.acp_session_id, "real-e2e-session");
-  assert.equal(discovered.rex.block_id, "block:e2e-source-1");
-  console.log("PASS (shim): --origin-block bound, standalone pixel-app.cjs materialized, owner detached & alive");
-
-  // UI + ?theme=catppuccin-mocha + focus original terminal
-  const serveProc = spawn(isolatedRexChat, ["serve", stateDir, "--owner", ownerBin, "--theme", "dark"], {
-    env: testEnv,
-    stdio: ["ignore", "pipe", "pipe"],
-  });
-  const bridge = await waitForBridgeJson(serveProc);
-  const bridgeOrigin = new URL(bridge.url).origin;
-
+  // --origin-block binding + owner detachment + UI + ?theme=catppuccin-mocha + focus original terminal
   let browser;
+  let serveProc;
+  let discovered;
   try {
+    const newProc = spawn(
+      isolatedRexChat,
+      ["new", stateDir, "--owner", ownerBin, "--origin-block", "block:e2e-source-1", "--", python3Bin, acpAgent],
+      {
+        env: {
+          ...testEnv,
+          PIXEL_PACKAGE_DIR: fakePixelPkg,
+          PIXEL_ELECTRON_APP: fakeElectron,
+        },
+        stdio: ["ignore", "pipe", "pipe"],
+      },
+    );
+    let newStderr = "";
+    newProc.stderr.on("data", (d) => {
+      newStderr += d.toString();
+    });
+    const newCode = await new Promise((resolve) => newProc.once("exit", resolve));
+    assert.equal(newCode, 0, `rex-chat new failed (${newCode}): ${newStderr}`);
+    assert(fs.existsSync(path.join(stateDir, "sock")), "Owner socket should exist after rex-chat new");
+
+    discovered = JSON.parse(execFileSync(ownerBin, [stateDir, "discover"], { env: testEnv, encoding: "utf8" }));
+    assert.equal(discovered.acp_session_id, "real-e2e-session");
+    assert.equal(discovered.rex.block_id, "block:e2e-source-1");
+    console.log("PASS (shim): --origin-block bound, standalone pixel-app.cjs materialized, owner detached & alive");
+
+    serveProc = spawn(isolatedRexChat, ["serve", stateDir, "--owner", ownerBin, "--theme", "dark"], {
+      env: testEnv,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const bridge = await waitForBridgeJson(serveProc);
+    const bridgeOrigin = new URL(bridge.url).origin;
+
     const { chromium } = loadPlaywright();
     const executablePath = findChromiumExecutable();
     browser = await chromium.launch({ headless: true, ...(executablePath ? { executablePath } : {}) });
@@ -335,8 +361,7 @@ sys.exit(1)
     console.log("PASS (shim): Focus original terminal + ?theme=catppuccin-mocha");
   } finally {
     await browser?.close().catch(() => {});
-    serveProc.kill("SIGTERM");
-    await new Promise((r) => serveProc.once("exit", r));
+    await killAndWait(serveProc);
     try {
       execFileSync("pkill", ["-f", `${stateDir} create`], { stdio: "ignore" });
     } catch {
@@ -506,8 +531,19 @@ sys.exit(1)
     const textarea = page.locator("textarea");
     await textarea.fill("FROM_REX_CHAT_UI");
     await textarea.press("Enter");
-    await new Promise((r) => setTimeout(r, 250));
-    const sendLogTxt = fs.readFileSync(mirrorSendLog, "utf8");
+    let sendLogTxt = "";
+    for (let i = 0; i < 100; i += 1) {
+      if (fs.existsSync(mirrorSendLog)) {
+        sendLogTxt = fs.readFileSync(mirrorSendLog, "utf8");
+        if (
+          sendLogTxt.includes("FROM_REX_CHAT_UI") &&
+          sendLogTxt.includes("send-key -s session:e2e-1 -b block:e2e-tui-1 enter")
+        ) {
+          break;
+        }
+      }
+      await sleep(50);
+    }
     assert(sendLogTxt.includes("FROM_REX_CHAT_UI"), `Expected paste in mirror-send.log: ${sendLogTxt}`);
     assert(sendLogTxt.includes("send-key -s session:e2e-1 -b block:e2e-tui-1 enter"), `Expected enter key in mirror-send.log: ${sendLogTxt}`);
 
@@ -526,8 +562,7 @@ sys.exit(1)
     console.log("PASS mirror: Live TUI Mirror renders existing history, sends to TUI, and streams live replies over SSE");
   } finally {
     await mirrorBrowser?.close().catch(() => {});
-    mirrorProc.kill("SIGTERM");
-    await new Promise((r) => mirrorProc.once("exit", r));
+    await killAndWait(mirrorProc);
   }
 }
 
@@ -629,26 +664,24 @@ mod.setup({
         // already exited
       }
     }
-    try {
-      execFileSync("pkill", ["-f", stateDir], { stdio: "ignore" });
-    } catch {
-      // ignore
+    if (fs.existsSync(electronVerifyLog)) {
+      for (const line of fs.readFileSync(electronVerifyLog, "utf8").split("\n").filter(Boolean)) {
+        try {
+          const info = JSON.parse(line);
+          if (info.pid) process.kill(info.pid, "SIGTERM");
+        } catch {
+          // ignore already exited or malformed
+        }
+      }
     }
-    if (!rexServerProc.killed) {
-      rexServerProc.kill("SIGTERM");
-      await new Promise((r) => {
-        const t = setTimeout(() => {
-          if (!rexServerProc.killed) {
-            rexServerProc.kill("SIGKILL");
-          }
-          r();
-        }, 3000);
-        rexServerProc.once("exit", () => {
-          clearTimeout(t);
-          r();
-        });
-      });
+    for (const pattern of [fakeElectron, stateDir]) {
+      try {
+        execFileSync("pkill", ["-f", pattern], { stdio: "ignore" });
+      } catch {
+        // ignore
+      }
     }
+    await killAndWait(rexServerProc);
     fs.closeSync(rexServerOut);
   };
 
@@ -779,11 +812,10 @@ mod.setup({
       env: rexEnv,
       stdio: ["ignore", "pipe", "pipe"],
     });
-    const bridge = await waitForBridgeJson(serveProc);
-    const bridgeOrigin = new URL(bridge.url).origin;
-
     let browser;
     try {
+      const bridge = await waitForBridgeJson(serveProc);
+      const bridgeOrigin = new URL(bridge.url).origin;
       // R6 (#69) HTTP-level check
       const rootRes = await fetch(bridge.url);
       assert.equal(rootRes.status, 200);
@@ -886,8 +918,7 @@ mod.setup({
       assert.deepEqual(consoleErrors, [], `Unexpected console errors: ${consoleErrors.join(" | ")}`);
     } finally {
       await browser?.close().catch(() => {});
-      serveProc.kill("SIGTERM");
-      await new Promise((r) => serveProc.once("exit", r));
+      await killAndWait(serveProc);
     }
 
     // H6 & R4 (#67): Close the Rex chat block and confirm rat-rex-owner stays alive!
@@ -965,13 +996,14 @@ mod.setup({
       );
       console.log("PASS H6 R5(#68): Stale socket auto-resumed via rex_chat and replayed history");
     } finally {
-      resumedServe.kill("SIGTERM");
-      await new Promise((r) => resumedServe.once("exit", r));
+      await killAndWait(resumedServe);
       rexCli(rexBin, serverEndpoint, ["block", "close", reopenBlockId], rexEnv, true);
-      try {
-        execFileSync("pkill", ["-f", `${stateDir} resume`], { stdio: "ignore" });
-      } catch {
-        // ignore
+      for (const pattern of [fakeElectron, `${stateDir} resume`]) {
+        try {
+          execFileSync("pkill", ["-f", pattern], { stdio: "ignore" });
+        } catch {
+          // ignore
+        }
       }
     }
 
