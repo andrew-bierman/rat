@@ -1,5 +1,7 @@
 # Rat go-live roadmap
 
+> For the project-wide `rex-chat` roadmap (PixelGUI Rex plugin, Live TUI Mirror, `rat-service`, and `v0.5.0+` distribution), see [ROADMAP.md](../ROADMAP.md). This document tracks the standalone macOS `Rat.app` go-live receipts and launch queue.
+
 The signed Apple silicon release [v0.1.0](https://github.com/andrew-bierman/rex-chat/releases/tag/v0.1.0) is available on GitHub. The next slice qualifies one real OpenCode inference path in standalone Rat, publishes the approved signed arm64 build, and promotes that exact archive through the installer.
 
 ## Shipped and verified

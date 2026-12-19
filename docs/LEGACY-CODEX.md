@@ -24,11 +24,9 @@ Example hook entries to merge:
 }
 ```
 
-To add **Open as Rat Chat**, load [`rex/rat.lua`](../rex/rat.lua) from your Rex `init.lua`, reload Rex, and open Rat once to register its URL handler. The action opens a standalone chat for the originating local Rex session and pane. Use the action from this checkout so its URL carries both IDs.
+Open bound conversations directly from Rat’s **Rex Conversations** window (the Lua plugin in [`rex/rat.lua`](../rex/rat.lua) now registers the PixelGUI `rex_chat` actions documented in [docs/PIXEL_CHAT.md](PIXEL_CHAT.md)).
 
 Each chat stays on its original binding. If Codex switches threads, open the replacement conversation from **Rex Conversations**.
-
-The Lua launcher also exposes an experimental native panel callback. It receives the Rex action context and the scoped Rat URL. Return `true` after opening the panel or `false` when the capability is unavailable and standalone fallback can proceed. Raise an error on failure.
 
 ### If a chat doesn’t connect
 
