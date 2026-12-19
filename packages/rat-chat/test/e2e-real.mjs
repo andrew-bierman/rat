@@ -1018,10 +1018,11 @@ mod.setup({
     for (const staleAction of ["rat_open_chat", "rat_pane_new", "rat_pane_open"]) {
       assert(!pixelDoc.includes(staleAction), `docs/PIXEL_CHAT.md must not contain stale action ${staleAction}`);
     }
-    const buildSection = pixelDoc.split("## Building the `rat-chat` Binary")[1]?.split("## ")[0] ?? "";
-    assert(buildSection.length > 0, "Missing 'Building the rat-chat Binary' section in docs/PIXEL_CHAT.md");
+    const buildSectionMatch = pixelDoc.match(/(?:^|\n)## Building\b[^\n]*\n([\s\S]*?)(?=\n## |$)/);
+    const buildSection = buildSectionMatch?.[1] ?? "";
+    assert(buildSection.length > 0, "Missing 'Building' section in docs/PIXEL_CHAT.md");
     const buildMatch = buildSection.match(/```sh\n([\s\S]*?)```/);
-    assert(buildMatch, "Missing shell block in Building the rat-chat Binary");
+    assert(buildMatch, "Missing shell block in Building section of docs/PIXEL_CHAT.md");
     const docCmds = buildMatch[1]
       .split("\n")
       .map((l) => l.trim())

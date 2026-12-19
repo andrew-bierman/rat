@@ -16,7 +16,7 @@ This runbook covers standalone Rat for macOS with Rex-owned ACP conversations. S
 
 ## Installer release checks
 
-Use the [one-line commands](../README.md#install-rat-on-apple-silicon) or run one of these from the reviewed checkout with Rat closed.
+Use the [one-line commands](../README.md#install-native-macos-app-macos-14-apple-silicon) or run one of these from the reviewed checkout with Rat closed.
 
 ```sh
 scripts/install.sh
